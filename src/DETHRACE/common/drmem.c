@@ -329,6 +329,7 @@ void PrintMemoryDump(int pFlags, char* pTitle) {
     snprintf(buf, sizeof(buf), "DRDS|MEM|[%s] total=%u peak=%u",
         pTitle ? pTitle : "", (unsigned)nds_mem_total, (unsigned)nds_mem_peak);
     nds_mem_log(buf);
+    printf("%s (%uK)\n", pTitle ? pTitle : "", (unsigned)(nds_mem_total / 1024u));
 
     int used[256];
     int n = 0;
@@ -353,6 +354,7 @@ void PrintMemoryDump(int pFlags, char* pTitle) {
         snprintf(buf, sizeof(buf), "DRDS|MEM|  %s (%d): %u (%u)",
             name, c, (unsigned)nds_mem_bytes[c], (unsigned)nds_mem_count[c]);
         nds_mem_log(buf);
+    printf("%s (%uK)\n", pTitle ? pTitle : "", (unsigned)(nds_mem_total / 1024u));
     }
 #endif
 }

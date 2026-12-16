@@ -2972,7 +2972,7 @@ void LoadInPedestrians(FILE* pF, int pSubs_count, tPed_subs* pSubs_array) {
     gLast_ped_splat_time = 0;
     ped_count = GetAnInt(pF);
 #ifdef __NDS__
-    gPedestrian_array = BrMemAllocate(sizeof(tPedestrian_data) * (ped_count / 4 + 3), kMem_ped_array_stain);
+    gPedestrian_array = BrMemAllocate(sizeof(tPedestrian_data) * (ped_count / 8 + 3), kMem_ped_array_stain);
 #else
     gPedestrian_array = BrMemAllocate(sizeof(tPedestrian_data) * ((gAusterity_mode ? ped_count / 2 + 2 : ped_count) + (gAusterity_mode ? 0 : 200)), kMem_ped_array_stain);
 #endif
@@ -3056,7 +3056,7 @@ void LoadInPedestrians(FILE* pF, int pSubs_count, tPed_subs* pSubs_array) {
         }
         if (gAusterity_mode) {
 #ifdef __NDS__
-            if ((knock_out & 3) != 0 && ref_number != FLAG_WAVING_BASTARD_REF) {
+            if ((knock_out & 7) != 0 && ref_number != FLAG_WAVING_BASTARD_REF) {
 #else
             if (knock_out & 1 && ref_number != FLAG_WAVING_BASTARD_REF) {
 #endif

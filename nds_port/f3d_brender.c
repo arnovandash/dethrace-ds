@@ -5,7 +5,6 @@
 #include "graphics.h"
 #include "fx32.h"
 #include "f3d_types.h"
-#include "/frietje3d/src/core/camera.h"
 #include "f3d_backend.h"
 #include "nds_gx_regs.h"
 #include <math.h>
@@ -24,7 +23,7 @@ extern br_actor* g2d_camera;
 
 #define F3D_MAX_TEX_CACHE 96
 #define F3D_MAX_TEX_DIM   64
-#define F3D_FRAME_TRI_BUDGET 1850
+#define F3D_FRAME_TRI_BUDGET 1750
 
 typedef struct {
     br_pixelmap* pm;
@@ -35,7 +34,7 @@ typedef struct {
 
 static f3d_tex_entry f3d_tex_cache[F3D_MAX_TEX_CACHE];
 static int f3d_tex_cache_count = 0;
-static uint8_t f3d_f3dt_scratch[32 + F3D_MAX_TEX_DIM * F3D_MAX_TEX_DIM + 512];
+static uint8_t f3d_tex_resample[F3D_MAX_TEX_DIM * F3D_MAX_TEX_DIM];
 
 static int f3d_in_scene = 0;
 static uint32_t f3d_scene_frames = 0;
@@ -122,43 +121,38 @@ static int f3d_get_or_upload_texture(br_pixelmap* pm, uint16_t* out_w, uint16_t*
 
     uint16_t dw = clamp_pot_dim(pm->width);
     uint16_t dh = clamp_pot_dim(pm->height);
-    uint32_t tex_bytes = (uint32_t)dw * (uint32_t)dh;
-    uint32_t pal_bytes = 256 * 2;
-    uint32_t file_size = 32 + tex_bytes + pal_bytes;
-
-    memset(f3d_f3dt_scratch, 0, 32);
-    memcpy(f3d_f3dt_scratch, "F3DT", 4);
-    *(uint16_t*)(f3d_f3dt_scratch + 4) = 1;                 // version
-    f3d_f3dt_scratch[6] = 4;                                // TEX_FMT_PAL256
-    f3d_f3dt_scratch[7] = 0x03;                             // REPEAT_S | REPEAT_T
-    *(uint16_t*)(f3d_f3dt_scratch + 8) = dw;
-    *(uint16_t*)(f3d_f3dt_scratch + 10) = dh;
-    *(uint32_t*)(f3d_f3dt_scratch + 12) = 32;               // tex_offset
-    *(uint32_t*)(f3d_f3dt_scratch + 16) = tex_bytes;
-    *(uint32_t*)(f3d_f3dt_scratch + 20) = 32 + tex_bytes;   // pal_offset
-    *(uint16_t*)(f3d_f3dt_scratch + 24) = 256;              // pal_colors
-    f3d_f3dt_scratch[26] = (uint8_t)pot_size_code(dw);
-    f3d_f3dt_scratch[27] = (uint8_t)pot_size_code(dh);
-    *(uint32_t*)(f3d_f3dt_scratch + 28) = file_size;
-
-    const uint8_t* src = (const uint8_t*)pm->pixels;
-    uint8_t* dst = f3d_f3dt_scratch + 32;
-    int sw = pm->width;
-    int sh = pm->height;
-    int row_bytes = pm->row_bytes;
-    for (uint16_t y = 0; y < dh; y++) {
-        int sy = (int)((y * (uint32_t)sh) / dh);
-        const uint8_t* srow = src + sy * row_bytes;
-        for (uint16_t x = 0; x < dw; x++) {
-            int sx = (int)((x * (uint32_t)sw) / dw);
-            *dst++ = srow[sx];
+    const uint8_t* texels;
+    if (pm->width == dw && pm->height == dh && pm->row_bytes == dw) {
+        texels = (const uint8_t*)pm->pixels;
+    } else {
+        const uint8_t* src = (const uint8_t*)pm->pixels;
+        uint8_t* dst = f3d_tex_resample;
+        int sw = pm->width;
+        int sh = pm->height;
+        int row_bytes = pm->row_bytes;
+        for (uint16_t y = 0; y < dh; y++) {
+            int sy = (int)((y * (uint32_t)sh) / dh);
+            const uint8_t* srow = src + sy * row_bytes;
+            for (uint16_t x = 0; x < dw; x++) {
+                int sx = (int)((x * (uint32_t)sw) / dw);
+                *dst++ = srow[sx];
+            }
         }
+        texels = f3d_tex_resample;
     }
 
-    const uint16_t* pal = NDS_GetPaletteBGR555();
-    memcpy(f3d_f3dt_scratch + 32 + tex_bytes, pal, pal_bytes);
-
-    int slot = f3d_backend_load_texture(f3d_f3dt_scratch, file_size);
+    f3d_raw_texture desc = {
+        .texels = texels,
+        .idx = NULL,
+        .palette = NDS_GetPaletteBGR555(),
+        .tex_bytes = (uint32_t)dw * (uint32_t)dh,
+        .pal_colors = 256,
+        .width = dw,
+        .height = dh,
+        .format = 4, // TEX_FMT_PAL256
+        .flags = 0x03, // REPEAT_S | REPEAT_T
+    };
+    int slot = f3d_backend_load_texture_raw(&desc);
     f3d_tex_cache[f3d_tex_cache_count++] = (f3d_tex_entry){
         .pm = pm,
         .slot = slot,
@@ -199,6 +193,8 @@ static struct br_geometry_v1_model f3d_dummy_format_model = {
 void BR_PUBLIC_ENTRY __wrap_BrZbBegin(br_uint_8 colour_type, br_uint_8 depth_type) {
     (void)colour_type;
     (void)depth_type;
+    f3d_backend_clear_textures();
+    f3d_tex_cache_count = 0;
     v1db.format_model = &f3d_dummy_format_model;
     v1db.zb_active = BR_TRUE;
     v1db.primary_order_table = NULL;
@@ -233,6 +229,9 @@ void BR_PUBLIC_ENTRY __wrap_BrZbSceneRenderBegin(
     float aspect = (cam->aspect > 0.1f) ? cam->aspect : (256.0f / 192.0f);
     float z_near = (cam->hither_z > 0.1f) ? cam->hither_z : 0.1f;
     float z_far = (cam->yon_z > z_near + 1.0f && cam->yon_z < 250.0f) ? cam->yon_z : 120.0f;
+    if (z_far > 55.0f) {
+        z_far = 55.0f;
+    }
     f3d_cam_yon = z_far;
 
     float f = 1.0f / tanf(fovy_rad * 0.5f);
@@ -304,9 +303,9 @@ static void f3d_draw_model(br_actor* actor, const br_matrix34* world_mat) {
     if (cam_ctr.v[2] - r > -0.05f || -cam_ctr.v[2] - r > f3d_cam_yon) {
         return;
     }
-    // Simple horizontal frustum reject (~75 deg half-cone)
+    // Simple horizontal + vertical frustum reject
     float neg_z = -cam_ctr.v[2];
-    if (neg_z > r && (fabsf(cam_ctr.v[0]) - r) > neg_z * 1.15f) {
+    if (neg_z > r && ((fabsf(cam_ctr.v[0]) - r) > neg_z * 1.05f || (fabsf(cam_ctr.v[1]) - r) > neg_z * 0.90f)) {
         return;
     }
 
@@ -463,16 +462,24 @@ void BR_PUBLIC_ENTRY __wrap_BrZbSceneRenderEnd(void) {
     if (f3d_scene_frames == 1 || (f3d_scene_frames % 60) == 0) {
         const f3d_frame_stats* st = f3d_backend_stats();
         f3d_gx_errors err = f3d_backend_errors();
-        char buf[144];
+        char buf[160];
         snprintf(buf, sizeof(buf),
-            "DRDS|F3D|frame=%u actors=%u tris=%u tex=%d hw_polys=%u dropped=%u",
+            "DRDS|F3D|frame=%u actors=%u tris=%u tex=%d hw_polys=%u dropped=%u late=%u",
             (unsigned)f3d_scene_frames,
             (unsigned)f3d_frame_actors,
             (unsigned)f3d_frame_tris,
             f3d_tex_cache_count,
             (unsigned)st->hw_polys,
-            (unsigned)err.polys_dropped);
+            (unsigned)err.polys_dropped,
+            (unsigned)err.lines_late);
         f3d_dbg(buf);
+        printf("F%u a=%u t=%u hw=%u d=%u l=%u\n",
+            (unsigned)f3d_scene_frames,
+            (unsigned)f3d_frame_actors,
+            (unsigned)f3d_frame_tris,
+            (unsigned)st->hw_polys,
+            (unsigned)err.polys_dropped,
+            (unsigned)err.lines_late);
     }
 }
 

@@ -123,6 +123,14 @@ static int NDS_ShowErrorMessage(char* title, char* message) {
     snprintf(buf, sizeof(buf), "DRDS|ERR|%s: %s", title ? title : "", message ? message : "");
     nds_debug_log(buf);
     printf("\nERR [%s]: %s\n", title ? title : "", message ? message : "");
+    printf("Press START to exit...\n");
+    while (1) {
+        swiWaitForVBlank();
+        scanKeys();
+        if (keysDown() & KEY_START) {
+            break;
+        }
+    }
     return 0;
 }
 
