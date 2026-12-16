@@ -26,6 +26,7 @@ LIBNDS  := $(BLOCKSDS)/libs/libnds
 
 ROOT    := ..
 BR      := $(ROOT)/lib/BRender-v1.3.2
+F3D     ?= /frietje3d
 
 BR_STD_SRCS  := $(wildcard $(BR)/core/std/*.c)
 BR_FW_SRCS   := $(filter-out $(BR)/core/fw/foo.c $(BR)/core/fw/brbhook.c,$(wildcard $(BR)/core/fw/*.c))
@@ -53,6 +54,15 @@ DR_SRCS := \
 
 PORT_SRCS := smackw32_null.c net_null.c host_null.c f3d_brender.c
 
+F3D_SRCS := \
+	$(F3D)/src/core/fx32.c \
+	$(F3D)/src/core/f3d_space.c \
+	$(F3D)/src/core/f3d_frustum.c \
+	$(F3D)/src/core/f3d_vram_alloc.c \
+	$(F3D)/src/core/camera.c \
+	$(F3D)/src/core/arena.c \
+	$(F3D)/src/backend/nds_gx/nds_gx.c
+
 SRCS := \
 	$(BR_STD_SRCS) $(BR_FW_SRCS) $(BR_FMT_SRCS) $(BR_MATH_SRCS) \
 	$(BR_PM_SRCS) $(BR_V1DB_SRCS) $(BR_NULL_SRCS) $(BR_HOST_SRCS) \
@@ -60,7 +70,8 @@ SRCS := \
 	$(INIH_SRCS) $(S3_SRCS) $(HARNESS_SRCS) $(DR_SRCS) $(PORT_SRCS)
 
 OBJS := $(patsubst $(ROOT)/%.c,$(OBJDIR)/%.o,$(filter $(ROOT)/%,$(SRCS))) \
-        $(patsubst %.c,$(OBJDIR)/port/%.o,$(filter-out $(ROOT)/%,$(SRCS)))
+        $(patsubst %.c,$(OBJDIR)/port/%.o,$(filter-out $(ROOT)/%,$(SRCS))) \
+        $(patsubst $(F3D)/%.c,$(OBJDIR)/f3d/%.o,$(F3D_SRCS))
 DEPS := $(OBJS:.o=.d)
 
 BR_INCLUDES := \
@@ -91,8 +102,14 @@ INCLUDES := \
 	$(BR_INCLUDES) \
 	-I$(LIBNDS)/include
 
+F3D_INCLUDES := \
+	-I$(F3D)/src/core \
+	-I$(F3D)/src/backend \
+	-I$(F3D)/src/backend/nds_gx \
+	-I$(F3D)/build/gen
+
 DEFINES := \
-	-D__NDS__ -D__BLOCKSDS__ -DARM9 \
+	-D__NDS__ -D__BLOCKSDS__ -DARM9 -DF3D_TARGET_NDS \
 	-DBASED_FIXED=0 -DBASED_FLOAT=1 -DPARANOID=1 -DPARTS=0xffff \
 	-DBR_ENDIAN_LITTLE=1 -DBR_ENDIAN_BIG=0 \
 	-DINSIDE_DETHRACE -DDETHRACE_FIX_BUGS -DDETHRACE_PLATFORM_NDS
@@ -118,6 +135,15 @@ all: $(ROM)
 
 $(OBJDIR)/lib/BRender-v1.3.2/core/fw/%.o: CFLAGS += -D__BR_V1DB__=0
 
+$(OBJDIR)/f3d/%.o: CFLAGS := $(F3D_INCLUDES) $(CFLAGS)
+$(OBJDIR)/src/harness/platforms/nds.o: CFLAGS := $(F3D_INCLUDES) $(CFLAGS)
+$(OBJDIR)/port/f3d_brender.o: CFLAGS += -I$(F3D)/src/core -I$(F3D)/src/backend -I$(F3D)/src/backend/nds_gx
+
+$(OBJDIR)/f3d/%.o: $(F3D)/%.c
+	@echo "  CC      $<"
+	@mkdir -p $(@D)
+	@$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+
 $(OBJDIR)/port/%.o: %.c
 	@echo "  CC      $<"
 	@mkdir -p $(@D)
@@ -141,7 +167,7 @@ size: $(ELF)
 	@$(SIZE) $(ELF)
 
 docker:
-	$(DOCKER) run --rm -v "$(abspath $(CURDIR)/..)":/work -w /work/nds_port $(DOCKER_IMAGE) sh -c "make -j8 && make size"
+	$(DOCKER) run --rm -v "$(abspath $(CURDIR)/..)":/work -v "$(abspath $(CURDIR)/../../Frietje3D)":/frietje3d -w /work/nds_port $(DOCKER_IMAGE) sh -c "make -j8 && make size"
 
 clean:
 	rm -rf $(BUILD) $(ROM)

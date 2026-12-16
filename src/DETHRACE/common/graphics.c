@@ -2053,6 +2053,7 @@ void RenderAFrame(int pDepth_mask_on) {
     gRendering_mirror = 0;
     DoSpecialCameraEffect(gCamera, &gCamera_to_world);
 
+#ifndef __NDS__
 #ifdef DETHRACE_3DFX_PATCH
     if (!ConditionallyFillWithSky(gRender_screen->width == gBack_screen->width ? gBack_screen : gRender_screen)
 #else
@@ -2071,6 +2072,7 @@ void RenderAFrame(int pDepth_mask_on) {
             ExternalSky(gRender_screen, gDepth_buffer, gCamera, &gCamera_to_world);
         }
     }
+#endif
 
 #ifdef DETHRACE_3DFX_PATCH
     PDUnlockRealBackScreen(1);
@@ -2083,21 +2085,27 @@ void RenderAFrame(int pDepth_mask_on) {
     for (i = 0; i < (gMap_mode && !gSmall_frames_are_slow ? 3 : 1); i++)
 #endif
     {
+#ifndef __NDS__
         RenderShadows(gUniverse_actor, &gProgram_state.track_spec, gCamera, &gCamera_to_world);
+#endif
         BrZbSceneRenderBegin(gUniverse_actor, gCamera, gRender_screen, gDepth_buffer);
         ProcessNonTrackActors(gRender_screen, gDepth_buffer, gCamera, &gCamera_to_world, &old_camera_matrix);
         ProcessTrack(gUniverse_actor, &gProgram_state.track_spec, gCamera, &gCamera_to_world, 0);
         RenderLollipops();
 
+#ifndef __NDS__
         DepthEffectSky(gRender_screen, gDepth_buffer, gCamera, &gCamera_to_world);
         DepthEffect(gRender_screen, gDepth_buffer, gCamera, &gCamera_to_world);
+#endif
         if (!gAusterity_mode) {
             ProcessTrack(gUniverse_actor, &gProgram_state.track_spec, gCamera, &gCamera_to_world, 1);
         }
         RenderSplashes();
+#ifndef __NDS__
         RenderSmoke(gRender_screen, gDepth_buffer, gCamera, &gCamera_to_world, gFrame_period);
         RenderSparks(gRender_screen, gDepth_buffer, gCamera, &gCamera_to_world, gFrame_period);
         RenderProximityRays(gRender_screen, gDepth_buffer, gCamera, &gCamera_to_world, gFrame_period);
+#endif
         BrZbSceneRenderEnd();
     }
 #ifdef DETHRACE_3DFX_PATCH
@@ -2123,6 +2131,7 @@ void RenderAFrame(int pDepth_mask_on) {
     }
 #endif
 
+#ifndef __NDS__
     if (gMirror_on__graphics) {
 #ifdef DETHRACE_3DFX_PATCH
         if (gVoodoo_rush_mode >= 1) {
@@ -2179,6 +2188,7 @@ void RenderAFrame(int pDepth_mask_on) {
         gRearview_camera->t.t.mat = old_mirror_cam_matrix;
         gRendering_mirror = 0;
     }
+#endif
     if (!gMap_mode) {
 #if !defined(DETHRACE_3DFX_PATCH)
         if (cockpit_on) {

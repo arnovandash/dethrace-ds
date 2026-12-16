@@ -2637,8 +2637,8 @@ void InitOpponents(tRace_info* pRace_info) {
     } else {
         gProgram_state.AI_vehicles.number_of_opponents = pRace_info->number_of_racers - 1;
 #ifdef __NDS__
-        if (gProgram_state.AI_vehicles.number_of_opponents > 3) {
-            gProgram_state.AI_vehicles.number_of_opponents = 3;
+        if (gProgram_state.AI_vehicles.number_of_opponents > 2) {
+            gProgram_state.AI_vehicles.number_of_opponents = 2;
         }
 #endif
     }

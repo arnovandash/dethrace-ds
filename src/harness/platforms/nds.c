@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include "dethrace_scancodes.h"
+#include "f3d_backend.h"
 #include "harness/config.h"
 #include "harness/hooks.h"
 #include "harness/trace.h"
@@ -12,6 +13,7 @@
 static volatile br_uint_32 nds_vblank_ms = 0;
 static int bg_main = -1;
 static u16* bg_main_gfx = NULL;
+static u16 nds_pal_mirror[256] = { 0 };
 static void (*gKeyHandler_func)(void) = NULL;
 static br_uint_32 key_state[8] = { 0 };
 static br_uint_32 prev_keys = 0;
@@ -129,11 +131,13 @@ static void NDS_CreateWindow(const char* title, int nWidth, int nHeight, tHarnes
     (void)nWidth;
     (void)nHeight;
     (void)window_type;
-    videoSetMode(MODE_5_2D);
-    vramSetBankA(VRAM_A_MAIN_BG);
+    videoSetMode(MODE_5_3D);
+    vramSetBankD(VRAM_D_MAIN_BG_0x06000000);
     bg_main = bgInit(2, BgType_Bmp8, BgSize_B8_256x256, 0, 0);
     bg_main_gfx = bgGetGfxPtr(bg_main);
     memset(bg_main_gfx, 0, 256 * 256);
+    bgSetPriority(2, 0);
+    bgSetPriority(0, 1);
 }
 
 static void NDS_Swap(br_pixelmap* back_buffer) {
@@ -167,11 +171,17 @@ static void NDS_PaletteChanged(br_colour entries[256]) {
         u8 r = BR_RED(entries[i]) >> 3;
         u8 g = BR_GRN(entries[i]) >> 3;
         u8 b = BR_BLU(entries[i]) >> 3;
-        BG_PALETTE[i] = RGB15(r, g, b);
+        u16 c = RGB15(r, g, b);
+        nds_pal_mirror[i] = c;
+        BG_PALETTE[i] = c;
     }
     if (last_screen_src != NULL) {
         NDS_Swap(last_screen_src);
     }
+}
+
+const u16* NDS_GetPaletteBGR555(void) {
+    return nds_pal_mirror;
 }
 
 static void* NDS_GL_GetProcAddress(const char* name) {
@@ -187,6 +197,18 @@ static void NDS_GetViewport(int* x, int* y, float* width_multiplier, float* heig
 }
 
 static int NDS_Platform_Init(tHarness_platform* platform) {
+    f3d_backend_init();
+    f3d_backend_set_vram_banks(F3D_VRAM_A | F3D_VRAM_C, F3D_VRAM_E | F3D_VRAM_F | F3D_VRAM_G);
+    {
+        f3d_render_config cfg = {
+            .clear_color = RGB15(10, 14, 22),
+            .clear_transparent = false,
+            .w_buffer = true,
+            .skip_hw_counts = false,
+        };
+        f3d_backend_configure(&cfg);
+    }
+
     videoSetModeSub(MODE_0_2D);
     vramSetBankH(VRAM_H_SUB_BG);
     consoleInit(NULL, 0, BgType_Text4bpp, BgSize_T_256x256, 15, 0, false, true);

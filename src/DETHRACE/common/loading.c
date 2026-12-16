@@ -3321,7 +3321,7 @@ void LoadOpponentsCars(tRace_info* pRace_info) {
     {
         int out = 0, oppos = 0;
         for (i = 0; i < pRace_info->number_of_racers; i++) {
-            if (pRace_info->opponent_list[i].index < 0 || oppos < 3) {
+            if (pRace_info->opponent_list[i].index < 0 || oppos < 2) {
                 if (pRace_info->opponent_list[i].index >= 0) {
                     oppos++;
                 }
