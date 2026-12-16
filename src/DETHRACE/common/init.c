@@ -582,6 +582,10 @@ void InitialiseApplication(int pArgc, char** pArgv) {
     if (gAustere_override || PDDoWeLeadAnAustereExistance() != 0) {
         gAusterity_mode = 1;
     }
+#ifdef __NDS__
+    gSound_override = 1;
+    PlayFlicsFromDisk();
+#endif
 
     srand(time(NULL));
     BrV1dbBeginWrapper_Float();

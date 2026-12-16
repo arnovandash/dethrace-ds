@@ -1066,7 +1066,11 @@ int PDCheckDriveExists2(char* pThe_path, char* pFile_name, tU32 pMin_size) {
 // IDA: int __cdecl PDDoWeLeadAnAustereExistance()
 // FUNCTION: CARM95 0x004a856f
 int PDDoWeLeadAnAustereExistance(void) {
+#ifdef __NDS__
+    return 1;
+#else
     return 0;
+#endif
 }
 
 int CheckGorePasswordFile(char* pPassword) {
