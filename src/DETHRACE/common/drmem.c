@@ -2,7 +2,25 @@
 #include "brender.h"
 #include "errors.h"
 #include "harness/trace.h"
+#include <stdio.h>
 #include <stdlib.h>
+
+#ifdef __NDS__
+#include <stdint.h>
+
+static uint32_t nds_mem_bytes[256];
+static uint32_t nds_mem_count[256];
+static uint32_t nds_mem_total = 0;
+static uint32_t nds_mem_peak = 0;
+
+static void nds_mem_log(const char* s) {
+    volatile uint8_t* out = (volatile uint8_t*)0x04FFFA1C;
+    while (*s) {
+        *out = (uint8_t)*s++;
+    }
+    *out = '\n';
+}
+#endif
 
 // GLOBAL: CARM95 0x00513600
 br_allocator gAllocator = { "Death Race", DRStdlibAllocate, DRStdlibFree, DRStdlibInquire, Claim4ByteAlignment };
@@ -305,6 +323,38 @@ void MAMSInitMem(void) {
 // IDA: void __usercall PrintMemoryDump(int pFlags@<EAX>, char *pTitle@<EDX>)
 // FUNCTION: CARM95 0x00463de4
 void PrintMemoryDump(int pFlags, char* pTitle) {
+#ifdef __NDS__
+    (void)pFlags;
+    char buf[160];
+    snprintf(buf, sizeof(buf), "DRDS|MEM|[%s] total=%u peak=%u",
+        pTitle ? pTitle : "", (unsigned)nds_mem_total, (unsigned)nds_mem_peak);
+    nds_mem_log(buf);
+
+    int used[256];
+    int n = 0;
+    for (int i = 0; i < 256; i++) {
+        if (nds_mem_bytes[i] > 0) {
+            used[n++] = i;
+        }
+    }
+    for (int a = 0; a < n; a++) {
+        for (int b = a + 1; b < n; b++) {
+            if (nds_mem_bytes[used[b]] > nds_mem_bytes[used[a]]) {
+                int tmp = used[a];
+                used[a] = used[b];
+                used[b] = tmp;
+            }
+        }
+    }
+    int limit = n < 20 ? n : 20;
+    for (int i = 0; i < limit; i++) {
+        int c = used[i];
+        const char* name = (c < (int)COUNT_OF(gMem_names) && gMem_names[c][0] != '\0') ? gMem_names[c] : "UNKNOWN";
+        snprintf(buf, sizeof(buf), "DRDS|MEM|  %s (%d): %u (%u)",
+            name, c, (unsigned)nds_mem_bytes[c], (unsigned)nds_mem_count[c]);
+        nds_mem_log(buf);
+    }
+#endif
 }
 
 // IDA: void* __cdecl DRStdlibAllocate(br_size_t size, br_uint_8 type)
@@ -317,7 +367,23 @@ void* DRStdlibAllocate(br_size_t size, br_uint_8 type) {
     if (size == 0) {
         return NULL;
     } else {
+#ifdef __NDS__
+        uint32_t* hdr = (uint32_t*)malloc(size + 8);
+        if (hdr != NULL) {
+            hdr[0] = (uint32_t)size;
+            hdr[1] = (uint32_t)type;
+            nds_mem_bytes[type] += (uint32_t)size;
+            nds_mem_count[type]++;
+            nds_mem_total += (uint32_t)size;
+            if (nds_mem_total > nds_mem_peak) {
+                nds_mem_peak = nds_mem_total;
+            }
+            return (void*)(hdr + 2);
+        }
+        p = NULL;
+#else
         p = malloc(size);
+#endif
         if (p != NULL) {
             return p;
         } else {
@@ -337,7 +403,30 @@ void* DRStdlibAllocate(br_size_t size, br_uint_8 type) {
 // FUNCTION: CARM95 0x00463ea1
 void DRStdlibFree(void* mem) {
     int i;
+#ifdef __NDS__
+    if (mem == NULL) {
+        return;
+    }
+    uint32_t* hdr = ((uint32_t*)mem) - 2;
+    uint32_t size = hdr[0];
+    uint32_t type = hdr[1] & 0xFFu;
+    if (nds_mem_bytes[type] >= size) {
+        nds_mem_bytes[type] -= size;
+    } else {
+        nds_mem_bytes[type] = 0;
+    }
+    if (nds_mem_count[type] > 0) {
+        nds_mem_count[type]--;
+    }
+    if (nds_mem_total >= size) {
+        nds_mem_total -= size;
+    } else {
+        nds_mem_total = 0;
+    }
+    free(hdr);
+#else
     free(mem);
+#endif
 }
 
 // IDA: br_size_t __cdecl DRStdlibInquire(br_uint_8 type)

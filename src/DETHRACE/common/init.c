@@ -239,7 +239,11 @@ void AllocateRearviewPixelmap(void) {
 
         gRearview_screen->origin_x = gRearview_screen->width / 2;
         gRearview_screen->origin_y = gRearview_screen->height / 2;
+#ifdef __NDS__
+        gRearview_depth_buffer = BrPixelmapAllocate(BR_PMT_DEPTH_16, 1, 1, NULL, 0);
+#else
         gRearview_depth_buffer = BrPixelmapMatch(gRearview_screen, BR_PMMATCH_DEPTH_16);
+#endif
     }
 #endif
 }
@@ -913,6 +917,9 @@ void InitRace(void) {
     }
     gInitialised_grid = 0;
     SwitchToLoresMode();
+#ifdef __NDS__
+    PrintMemoryDump(0, "LOAD_RACE_DONE");
+#endif
 }
 
 // IDA: void __cdecl DisposeRace()

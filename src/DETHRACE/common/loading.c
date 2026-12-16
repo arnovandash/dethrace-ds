@@ -3317,6 +3317,21 @@ void AboutToLoadFirstCar(void) {
 void LoadOpponentsCars(tRace_info* pRace_info) {
     int i;
 
+#ifdef __NDS__
+    {
+        int out = 0, oppos = 0;
+        for (i = 0; i < pRace_info->number_of_racers; i++) {
+            if (pRace_info->opponent_list[i].index < 0 || oppos < 3) {
+                if (pRace_info->opponent_list[i].index >= 0) {
+                    oppos++;
+                }
+                pRace_info->opponent_list[out++] = pRace_info->opponent_list[i];
+            }
+        }
+        pRace_info->number_of_racers = out;
+    }
+#endif
+
     gGroove_funk_offset = GROOVE_FUNK_MAX_PER_CAR;
     for (i = 0; i < pRace_info->number_of_racers; i++) {
         PossibleService();

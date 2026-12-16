@@ -2636,6 +2636,11 @@ void InitOpponents(tRace_info* pRace_info) {
         gProgram_state.AI_vehicles.number_of_opponents = 0;
     } else {
         gProgram_state.AI_vehicles.number_of_opponents = pRace_info->number_of_racers - 1;
+#ifdef __NDS__
+        if (gProgram_state.AI_vehicles.number_of_opponents > 3) {
+            gProgram_state.AI_vehicles.number_of_opponents = 3;
+        }
+#endif
     }
     gNumber_of_cops_before_faffage = gProgram_state.AI_vehicles.number_of_cops;
     for (i = 0, opponent_number = 0; i < gProgram_state.AI_vehicles.number_of_opponents; i++, opponent_number++) {

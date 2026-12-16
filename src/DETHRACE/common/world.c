@@ -671,6 +671,24 @@ int LoadNModels(tBrender_storage* pStorage_space, FILE* pF, int pCount) {
                     temp_array[j]->flags |= BR_MODF_UPDATEABLE;
                     RemoveDoubleSided(temp_array[j]);
                     BrModelAdd(temp_array[j]);
+#ifdef __NDS__
+                    {
+                        br_model* m = temp_array[j];
+                        if (m->prepared != NULL && m->faces != NULL) {
+                            int group;
+                            for (group = 0; group < V11MODEL(m)->ngroups; group++) {
+                                br_material* material = m->faces[V11MODEL(m)->groups[group].face_user[0]].material;
+                                V11MODEL(m)->groups[group].user = material;
+                                if (material && !material->index_shade) {
+                                    material->index_shade = BrTableFind("DRRENDER.TAB");
+                                    BrMaterialUpdate(material, BR_MATU_ALL);
+                                }
+                            }
+                            m->flags &= ~(BR_MODF_UPDATEABLE | BR_MODF_KEEP_ORIGINAL);
+                            DodgyModelUpdate(m);
+                        }
+                    }
+#endif
                     total++;
                     break;
                 case eStorage_duplicate:
@@ -885,6 +903,24 @@ int LoadNTrackModels(tBrender_storage* pStorage_space, FILE* pF, int pCount) {
                     }
                     RemoveDoubleSided(temp_array[j]);
                     BrModelAdd(temp_array[j]);
+#ifdef __NDS__
+                    {
+                        br_model* m = temp_array[j];
+                        if (m->prepared != NULL && m->faces != NULL) {
+                            int group;
+                            for (group = 0; group < V11MODEL(m)->ngroups; group++) {
+                                br_material* material = m->faces[V11MODEL(m)->groups[group].face_user[0]].material;
+                                V11MODEL(m)->groups[group].user = material;
+                                if (material && !material->index_shade) {
+                                    material->index_shade = BrTableFind("DRRENDER.TAB");
+                                    BrMaterialUpdate(material, BR_MATU_ALL);
+                                }
+                            }
+                            m->flags &= ~(BR_MODF_UPDATEABLE | BR_MODF_KEEP_ORIGINAL);
+                            DodgyModelUpdate(m);
+                        }
+                    }
+#endif
                     total++;
                     break;
 

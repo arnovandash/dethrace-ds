@@ -816,7 +816,11 @@ void SetBRenderScreenAndBuffers(int pX_offset, int pY_offset, int pWidth, int pH
     if (gBack_screen == NULL) {
         FatalError(kFatalError_AllocateOffScreenBuffer);
     }
+#ifdef __NDS__
+    gDepth_buffer = BrPixelmapAllocate(BR_PMT_DEPTH_16, 1, 1, NULL, 0);
+#else
     gDepth_buffer = BrPixelmapMatch(gBack_screen, BR_PMMATCH_DEPTH_16);
+#endif
     if (gDepth_buffer == NULL) {
         FatalError(kFatalError_AllocateZBuffer);
     }
@@ -2013,7 +2017,9 @@ void RenderAFrame(int pDepth_mask_on) {
     }
     gRender_screen->pixels = (char*)gRender_screen->pixels + x_shift + y_shift * gRender_screen->row_bytes;
     CalculateConcussion(the_time);
+#ifndef __NDS__
     BrPixelmapRectangleFill(gDepth_buffer, 0, 0, gRender_screen->width, gRender_screen->height, 0xFFFFFFFF);
+#endif
     if (gRender_indent && !gMap_mode) {
         BrPixelmapRectangleFill(
             gBack_screen,
@@ -2132,7 +2138,9 @@ void RenderAFrame(int pDepth_mask_on) {
 #endif
 
 #endif
+#ifndef __NDS__
         BrPixelmapFill(gRearview_depth_buffer, 0xFFFFFFFF);
+#endif
         gRendering_mirror = 1;
         DoSpecialCameraEffect(gRearview_camera, &gRearview_camera_to_world);
         ConditionallyFillWithSky(gRearview_screen);
@@ -3553,10 +3561,14 @@ br_uint_32 SaveShadeTable(br_pixelmap* pTable, void* pArg) {
 // IDA: void __cdecl SaveShadeTables()
 // FUNCTION: CARM95 0x004ba49d
 void SaveShadeTables(void) {
-
+#ifdef __NDS__
+    gSaved_table_count = 0;
+    return;
+#else
     PossibleService();
     gSaved_table_count = 0;
     BrTableEnum("*", SaveShadeTable, 0);
+#endif
 }
 
 // IDA: void __cdecl DisposeSavedShadeTables()

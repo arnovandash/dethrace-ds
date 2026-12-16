@@ -35,16 +35,7 @@ BR_PM_SRCS   := $(wildcard $(BR)/core/pixelmap/*.c)
 BR_V1DB_SRCS := $(filter-out $(BR)/core/v1db/horizon.c $(BR)/core/v1db/ot_trav.c $(BR)/core/v1db/query.c,$(wildcard $(BR)/core/v1db/*.c))
 BR_NULL_SRCS := $(wildcard $(BR)/core/nulldev/*.c)
 BR_HOST_SRCS := $(filter-out $(BR)/core/host/ports.c,$(wildcard $(BR)/core/host/*.c))
-BR_SOFT_SRCS := $(wildcard $(BR)/drivers/softrend/*.c)
-BR_PENT_SRCS := $(addprefix $(BR)/drivers/pentprim/, \
-	awtm.c awtmz.c device.c dither.c driver.c frcp.c l_pi.c l_piz.c \
-	match.c object.c persp.c perspz.c plib.c p_pi.c p_piz.c pstate.c \
-	rcp.c sbuffer.c work.c safediv.c sar16.c decal.c pfpsetup.c fpsetup.c \
-	t_pia.c t_piza.c ti8_pip.c t15_pip.c ti8_pizp.c t15_pizp.c ti8_pi.c \
-	ti8_piz.c fti8_pip.c fti8pizp.c zb8awtm.c zb8p2unl.c zb8p2lit.c \
-	fti8_piz.c zb8.c zb8p2ulb.c zb8p2ltb.c)
 BR_VFB_SRCS  := $(wildcard $(BR)/drivers/virtual_fb/*.c)
-BR_X86_SRCS  := $(BR)/x86emu/x86emu.c
 
 INIH_SRCS    := $(ROOT)/lib/inih/ini.c
 S3_SRCS      := $(wildcard $(ROOT)/src/S3/*.c)
@@ -60,12 +51,12 @@ DR_SRCS := \
 	$(ROOT)/src/DETHRACE/pc-all/allsys.c \
 	$(ROOT)/src/DETHRACE/main.c
 
-PORT_SRCS := smackw32_null.c net_null.c host_null.c
+PORT_SRCS := smackw32_null.c net_null.c host_null.c f3d_brender.c
 
 SRCS := \
 	$(BR_STD_SRCS) $(BR_FW_SRCS) $(BR_FMT_SRCS) $(BR_MATH_SRCS) \
 	$(BR_PM_SRCS) $(BR_V1DB_SRCS) $(BR_NULL_SRCS) $(BR_HOST_SRCS) \
-	$(BR_SOFT_SRCS) $(BR_PENT_SRCS) $(BR_VFB_SRCS) $(BR_X86_SRCS) \
+	$(BR_VFB_SRCS) \
 	$(INIH_SRCS) $(S3_SRCS) $(HARNESS_SRCS) $(DR_SRCS) $(PORT_SRCS)
 
 OBJS := $(patsubst $(ROOT)/%.c,$(OBJDIR)/%.o,$(filter $(ROOT)/%,$(SRCS))) \
@@ -82,11 +73,10 @@ BR_INCLUDES := \
 	-I$(BR)/core/math/include \
 	-I$(BR)/core/pixelmap/include \
 	-I$(BR)/core/pixelmap/ddi \
+	-I$(BR)/core/v1db \
 	-I$(BR)/core/v1db/include \
 	-I$(BR)/core/fmt/include \
-	-I$(BR)/core/std/include \
-	-I$(BR)/drivers/softrend/ddi \
-	-I$(BR)/x86emu/include
+	-I$(BR)/core/std/include
 
 INCLUDES := \
 	-I. \
@@ -113,6 +103,13 @@ CFLAGS := -Os -std=gnu11 -w -fpermissive \
           -ffunction-sections -fdata-sections -specs=$(SPECS)
 
 LDFLAGS := $(ARCH) -L$(LIBNDS)/lib -Wl,-Map,$(MAP) -Wl,--gc-sections \
+           -Wl,--wrap=BrZbBegin \
+           -Wl,--wrap=BrZbSceneRenderBegin \
+           -Wl,--wrap=BrZbSceneRenderContinue \
+           -Wl,--wrap=BrZbSceneRenderAdd \
+           -Wl,--wrap=BrZbSceneRenderEnd \
+           -Wl,--wrap=BrZbSceneRender \
+           -Wl,--wrap=BrZbModelRender \
            -Wl,--start-group -lnds9 -lm -lc -Wl,--end-group -specs=$(SPECS)
 
 .PHONY: all docker size clean

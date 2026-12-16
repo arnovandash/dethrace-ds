@@ -28,3 +28,13 @@ void* BR_EXPORT BrDrv1GLBegin(char* arguments) {
     (void)arguments;
     return NULL;
 }
+
+void* BR_EXPORT BrDrv1SoftPrimBegin(char* arguments) {
+    (void)arguments;
+    return NULL;
+}
+
+void* BR_EXPORT BrDrv1SoftRendBegin(char* arguments) {
+    (void)arguments;
+    return NULL;
+}
