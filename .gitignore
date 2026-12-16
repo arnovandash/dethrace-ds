@@ -6,3 +6,7 @@ reccmp-build.yml
 reccmp-report*
 /.cache
 CMakeUserPresets.json
+/nds/build*
+*.nds
+__pycache__/
+*.pyc
