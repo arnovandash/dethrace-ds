@@ -44,6 +44,12 @@ int S3LoadSample(tS3_sound_id id) {
     if (descriptor->sound_data) {
         return 0;
     }
+#ifdef __NDS__
+    // Only the size and rate; the backend loads the sound itself when it is played.
+    extern tS3_sample* NDS_SampleInfo(const char* filename);
+    descriptor->sound_data = (char*)NDS_SampleInfo(descriptor->filename);
+    return eS3_error_none;
+#endif
     filename[0] = 0;
     strcpy(filename, descriptor->filename);
     sample = S3MemAllocate(sizeof(tS3_sample), kMem_S3_sound_header);

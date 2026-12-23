@@ -2681,7 +2681,28 @@ void CreatePedestrian(FILE* pG, tPedestrian_instruction* pInstructions, int pIns
     the_pedestrian->ref_number = pRef_num;
     the_pedestrian->magic_number = PEDESTRIAN_MAGIC;
     the_pedestrian->cloned = 0;
+#ifdef __NDS__
+    // Low memory mode loads all powerups as type 100 and then gives each its own number back, so the search
+    // below never finds them and reads the whole file again for every one. Remember where each type is.
+    static short loaded_at[256]; // 0: not yet, -1: not in the file, else index + 1
+    if (gPed_count == 1) {
+        memset(loaded_at, 0, sizeof(loaded_at));
+    }
+    if (!pForce_read && pRef_num >= 0 && pRef_num < COUNT_OF(loaded_at)) {
+        if (loaded_at[pRef_num] < 0) {
+            gPed_count--;
+            return;
+        }
+        if (loaded_at[pRef_num] > 0) {
+            *the_pedestrian = gPedestrian_array[loaded_at[pRef_num] - 1];
+            the_pedestrian->ref_number = pRef_num;
+            the_pedestrian->cloned = 1;
+        }
+    }
+    if (!pForce_read && !the_pedestrian->cloned) {
+#else
     if (!pForce_read) {
+#endif
         for (j = 0; j < gPed_count - 1; j++) {
             if (gPedestrian_array[j].ref_number == the_pedestrian->ref_number) {
                 *the_pedestrian = gPedestrian_array[j];
@@ -2709,6 +2730,11 @@ void CreatePedestrian(FILE* pG, tPedestrian_instruction* pInstructions, int pIns
                         BrActorRemove(the_pedestrian->actor);
                         BrActorFree(the_pedestrian->actor);
                         gPed_count--;
+#ifdef __NDS__
+                        if (!pForce_read && pRef_num >= 0 && pRef_num < COUNT_OF(loaded_at)) {
+                            loaded_at[pRef_num] = -1;
+                        }
+#endif
                         DRS3StartSound(gEffects_outlet, 3100);
                         return;
                     }
@@ -2886,6 +2912,11 @@ void CreatePedestrian(FILE* pG, tPedestrian_instruction* pInstructions, int pIns
         the_pedestrian->actor->material = gPed_material;
     }
     PossibleService();
+#ifdef __NDS__
+    if (!pForce_read && !the_pedestrian->cloned && pRef_num >= 0 && pRef_num < COUNT_OF(loaded_at)) {
+        loaded_at[pRef_num] = gPed_count;
+    }
+#endif
     the_pedestrian->number_of_instructions = pInstruc_count;
     the_pedestrian->first_instruction = pInit_instruc;
     the_pedestrian->current_instruction = pInit_instruc;
@@ -2972,7 +3003,15 @@ void LoadInPedestrians(FILE* pF, int pSubs_count, tPed_subs* pSubs_array) {
     gLast_ped_splat_time = 0;
     ped_count = GetAnInt(pF);
 #ifdef __NDS__
-    gPedestrian_array = BrMemAllocate(sizeof(tPedestrian_data) * (ped_count / 8 + 3), kMem_ped_array_stain);
+    // Low memory mode keeps every second pedestrian or powerup. Keep fewer when they do not fit:
+    // each takes about 700 bytes, and the race needs some memory left.
+    extern unsigned NDS_LargestFree(void);
+    int ped_room = (int)NDS_LargestFree() - 140 * 1024;
+    int ped_step = 2;
+    while (ped_step < 8 && ped_count / ped_step * 700 > ped_room) {
+        ped_step++;
+    }
+    gPedestrian_array = BrMemAllocate(sizeof(tPedestrian_data) * (ped_count / ped_step + 3), kMem_ped_array_stain);
 #else
     gPedestrian_array = BrMemAllocate(sizeof(tPedestrian_data) * ((gAusterity_mode ? ped_count / 2 + 2 : ped_count) + (gAusterity_mode ? 0 : 200)), kMem_ped_array_stain);
 #endif
@@ -3056,7 +3095,7 @@ void LoadInPedestrians(FILE* pF, int pSubs_count, tPed_subs* pSubs_array) {
         }
         if (gAusterity_mode) {
 #ifdef __NDS__
-            if ((knock_out & 7) != 0 && ref_number != FLAG_WAVING_BASTARD_REF) {
+            if (knock_out % ped_step != 0 && ref_number != FLAG_WAVING_BASTARD_REF) {
 #else
             if (knock_out & 1 && ref_number != FLAG_WAVING_BASTARD_REF) {
 #endif

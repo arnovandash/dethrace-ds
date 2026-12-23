@@ -160,7 +160,12 @@ void InitSound(void) {
             gSound_enabled = 0;
             gSound_available = gSound_enabled;
         } else {
+#ifdef __NDS__
+            // All sounds: they are loaded when needed, so low memory mode does not have to leave any out.
+            gSound_enabled = S3Init(the_path, 0) == 0;
+#else
             gSound_enabled = S3Init(the_path, gAusterity_mode) == 0;
+#endif
             gSound_available = gSound_enabled;
         }
         S3Set3DSoundEnvironment(1.0f / WORLD_SCALE, -1.0, -1.0);

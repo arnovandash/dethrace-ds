@@ -587,7 +587,6 @@ void InitialiseApplication(int pArgc, char** pArgv) {
         gAusterity_mode = 1;
     }
 #ifdef __NDS__
-    gSound_override = 1;
     PlayFlicsFromDisk();
 #endif
 
@@ -777,6 +776,12 @@ void LoadInTrack(void) {
 void DisposeTrack(void) {
 
     FreeTrack(&gProgram_state.track_spec);
+#ifdef __NDS__
+    extern void NDS_ForgetTextures(void);
+    NDS_ForgetTextures();
+    extern void NDS_SoundPool(int use);
+    NDS_SoundPool(1);
+#endif
 }
 
 // IDA: void __usercall CopyMaterialColourFromIndex(br_material *pMaterial@<EAX>)
@@ -851,6 +856,10 @@ void InitRace(void) {
     gAuto_repair = 0;
     SetIntegerMapRenders();
     AdjustRenderScreenSize();
+#ifdef __NDS__
+    extern void NDS_SoundPool(int use);
+    NDS_SoundPool(0); // all memory for loading
+#endif
     PrintMemoryDump(0, "DIRECTLY BEFORE LOADING IN TRACK");
     LoadInTrack();
     if (gYon_multiplier != 1.0f) {
@@ -919,6 +928,7 @@ void InitRace(void) {
     SwitchToLoresMode();
 #ifdef __NDS__
     PrintMemoryDump(0, "LOAD_RACE_DONE");
+    NDS_SoundPool(2); // what is left
 #endif
 }
 

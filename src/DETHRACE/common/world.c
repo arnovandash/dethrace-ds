@@ -324,7 +324,8 @@ tAdd_to_storage_result AddPixelmapToStorage(tBrender_storage* pStorage_space, br
         *pThe_pm_ptr = pThe_pm;
 #endif
 #ifdef __NDS__
-        if (pStorage_space == &gTrack_storage_space) {
+        // The size of a pedestrian's picture is used to draw it, so only shrink the one huge texture there.
+        if (pStorage_space != &gPedestrians_storage_space || pThe_pm->width * pThe_pm->height >= 32768) {
             extern void NDS_ShrinkTexture(br_pixelmap* pm);
             NDS_ShrinkTexture(pThe_pm);
         }
@@ -616,6 +617,14 @@ int LoadNMaterials(tBrender_storage* pStorage_space, FILE* pF, int pCount) {
         PathCat(the_path, gApplication_path, "MATERIAL");
         PathCat(the_path, the_path, str);
         new_ones = BrMaterialLoadMany(the_path, temp_array, 200);
+#ifdef __NDS__
+        // MINESB3.TXT says "DE8B2MAT" instead of "DE8B2.MAT".
+        if (new_ones == 0 && strcmp(str, "DE8B2MAT") == 0) {
+            PathCat(the_path, gApplication_path, "MATERIAL");
+            PathCat(the_path, the_path, "DE8B2.MAT");
+            new_ones = BrMaterialLoadMany(the_path, temp_array, 200);
+        }
+#endif
         if (new_ones == 0) {
             FatalError(kFatalError_LoadMaterialFile_S, str);
         }
@@ -652,7 +661,11 @@ int LoadNModels(tBrender_storage* pStorage_space, FILE* pF, int pCount) {
     int total;
     char s[256];
     char* str;
+#ifdef __NDS__
+    extern br_model* temp_array[2000] __asm__("NDS_big_local"); // too big for the stack (see nds.c)
+#else
     br_model* temp_array[2000];
+#endif
     // struct v11model* prepared;
     // int group;
 
@@ -877,7 +890,11 @@ int LoadNTrackModels(tBrender_storage* pStorage_space, FILE* pF, int pCount) {
     int group;
     char s[256];
     char* str;
+#ifdef __NDS__
+    extern br_model* temp_array[2000] __asm__("NDS_big_local"); // too big for the stack (see nds.c)
+#else
     br_model* temp_array[2000];
+#endif
     struct v11model* prepared;
 
     total = 0;
@@ -898,6 +915,10 @@ int LoadNTrackModels(tBrender_storage* pStorage_space, FILE* pF, int pCount) {
                 switch (AddModelToStorage(pStorage_space, temp_array[j])) {
                 case eStorage_allocated:
                     temp_array[j]->flags |= BR_MODF_UPDATEABLE;
+#ifdef __NDS__
+                    extern int NDS_loading_track; // one normal per face is enough, see prepmesh.c
+                    NDS_loading_track = 1;
+#endif
                     if (gRoad_texturing_level == eRTL_none) {
                         ProcessModelFaceMaterials(temp_array[j], RoadPerspToUntex);
                     }
@@ -910,6 +931,7 @@ int LoadNTrackModels(tBrender_storage* pStorage_space, FILE* pF, int pCount) {
                     RemoveDoubleSided(temp_array[j]);
                     BrModelAdd(temp_array[j]);
 #ifdef __NDS__
+                    NDS_loading_track = 0;
                     {
                         br_model* m = temp_array[j];
                         if (m->prepared != NULL && m->faces != NULL) {
@@ -1007,7 +1029,11 @@ void LoadSomeModels(tBrender_storage* pStorage_space, FILE* pF) {
     int new_ones;
     char s[256];
     char* str;
+#ifdef __NDS__
+    extern br_model* temp_array[2000] __asm__("NDS_big_local"); // too big for the stack (see nds.c)
+#else
     br_model* temp_array[2000];
+#endif
 
     GetALineAndDontArgue(pF, s);
     str = strtok(s, "\t ,/");
@@ -1025,7 +1051,11 @@ void LoadSomeTrackModels(tBrender_storage* pStorage_space, FILE* pF) {
     int new_ones;
     char s[256];
     char* str;
+#ifdef __NDS__
+    extern br_model* temp_array[2000] __asm__("NDS_big_local"); // too big for the stack (see nds.c)
+#else
     br_model* temp_array[2000];
+#endif
 
     GetALineAndDontArgue(pF, s);
     str = strtok(s, "\t ,/");
@@ -3045,6 +3075,12 @@ void LoadTrack(char* pFile_name, tTrack_spec* pTrack_spec, tRace_info* pRace_inf
                 if (g == NULL) {
                     FatalError(kFatalError_OpenRacesFile);
                 }
+#ifdef __NDS__
+                // CITYA3.TXT asks for table 33, but PEDSUBS.TXT ends with table 31 (pedestrian type 33).
+                if (ped_subs_index > 31) {
+                    ped_subs_index = 31;
+                }
+#endif
                 for (i = 0; i < ped_subs_index; i++) {
                     SkipNLines(g);
                 }

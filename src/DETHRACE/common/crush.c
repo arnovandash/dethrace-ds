@@ -177,7 +177,11 @@ void CrushModelPoint(tCar_spec* pCar, int pModel_index, br_model* pModel, int pC
     float working_wibble;
     float working_limit_deviant;
     float working_split_chance;
+#ifdef __NDS__
+    extern tChanged_vertex pipe_array[600] __asm__("NDS_big_local"); // too big for the stack (see nds.c)
+#else
     tChanged_vertex pipe_array[600];
+#endif
     tCar_spec* car;
 
 #define VECTOR_SUM(p) ((p)->v[2] + (p)->v[1] + (p)->v[0])
@@ -370,7 +374,11 @@ br_scalar RepairModel(tCar_spec* pCar, int pModel_index, br_actor* pActor, br_ve
     br_vertex* model_vertex;
     br_scalar amount;
     br_scalar deviation;
+#ifdef __NDS__
+    extern tChanged_vertex pipe_array[600] __asm__("NDS_big_local"); // too big for the stack (see nds.c)
+#else
     tChanged_vertex pipe_array[600];
+#endif
 
     pipe_vertex_count = 0;
     amount = 0.0f;
@@ -452,7 +460,11 @@ void TotallyRepairACar(tCar_spec* pCar) {
     int k;
     int pipe_vertex_count;
     tCar_actor* the_car_actor;
+#ifdef __NDS__
+    extern tChanged_vertex pipe_array[600] __asm__("NDS_big_local"); // too big for the stack (see nds.c)
+#else
     tChanged_vertex pipe_array[600];
+#endif
     br_bounds storage_bounds;
 
     pipe_vertex_count = 0;

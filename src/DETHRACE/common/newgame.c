@@ -403,17 +403,31 @@ int SelectSkillLevel(void) {
 // FUNCTION: CARM95 0x004b027b
 int DoOnePlayerStart(void) {
     int merrily_looping;
+#ifdef __NDS__ // 13 KB, more than the whole stack
+    tProgram_state* saved = NULL;
+#define saved_state (*saved)
+#else
     tProgram_state saved_state;
+#endif
 
     if (!OriginalCarmaCDinDrive()) {
         DoErrorInterface(kMiscString_PLEASE_INSERT_THE_CARMAGEDDON_CD);
         return 0;
     }
+#ifdef __NDS__
+    saved = malloc(sizeof(tProgram_state));
+    if (saved == NULL) {
+        return 0;
+    }
+#endif
     memcpy(&saved_state, &gProgram_state, sizeof(tProgram_state));
     do {
         merrily_looping = 1;
         if (!FrankieOrAnnie()) {
             memcpy(&gProgram_state, &saved_state, sizeof(tProgram_state));
+#ifdef __NDS__
+            free(saved);
+#endif
             return 0;
         }
 #ifdef DETHRACE_FIX_BUGS
@@ -427,6 +441,10 @@ int DoOnePlayerStart(void) {
         if (!SelectSkillLevel()) {
             continue;
         }
+#ifdef __NDS__
+        free(saved);
+#undef saved_state
+#endif
         DoGoToRaceAnimation();
         StartLoadingScreen();
         AboutToLoadFirstCar();

@@ -460,6 +460,7 @@ void InitDepthEffects(void) {
 #ifdef DETHRACE_3DFX_PATCH
     if (gScreen->type == BR_PMT_INDEX_8 && !gMaterial_fogging)
 #endif
+#ifndef __NDS__ // 64 KB that only the software renderer reads
     {
         gHorizon_material->index_blend = BrPixelmapAllocate(BR_PMT_INDEX_8, 256, 256, NULL, 0);
         BrTableAdd(gHorizon_material->index_blend);
@@ -470,6 +471,7 @@ void InitDepthEffects(void) {
         }
         gHorizon_material->flags |= BR_MATF_PERSPECTIVE;
     }
+#endif
     BrMaterialAdd(gHorizon_material);
     gForward_sky_model = CreateHorizonModel(gCamera);
     gRearview_sky_model = CreateHorizonModel(gRearview_camera);

@@ -220,6 +220,10 @@ int S3ReleaseSound(tS3_sound_id id) {
                 }
             }
         }
+#ifdef __NDS__
+    } else if (desc->type == eS3_ST_sample) {
+        return 0; // belongs to the backend
+#endif
     } else if (desc->type == eS3_ST_sample) {
         sample_ptr = (tS3_sample*)desc->sound_data;
         if (sample_ptr == NULL) {
@@ -444,6 +448,14 @@ int S3SoundBankReadEntry(tS3_soundbank_read_ctx* ctx, char* dir_name, int low_me
         S3SoundBankReaderAdvance(ctx, char_count);
         S3SoundBankReaderNextLine(ctx);
     }
+#ifdef __NDS__
+    if (desc->type == eS3_ST_sample) { // the name is not needed after this
+        S3LoadSample(desc->id);
+        S3MemFree(desc->filename);
+        desc->filename = NULL;
+        return 1;
+    }
+#endif
     if ((desc->flags & 1) != 0 && desc->memory_proxy == -1) {
         if (desc->type == eS3_ST_midi) {
             desc->sound_data = NULL;

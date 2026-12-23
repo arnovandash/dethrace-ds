@@ -2334,7 +2334,11 @@ void LoadInOppoPaths(FILE* pF) {
     br_vector3 cop_to_section;
     int j;
     int sections_to_delete;
+#ifdef __NDS__
+    extern int delete_these[1024] __asm__("NDS_big_local"); // too big for the stack (see nds.c)
+#else
     int delete_these[1024];
+#endif
 
     data_errors = 0;
     sections_to_delete = 0;

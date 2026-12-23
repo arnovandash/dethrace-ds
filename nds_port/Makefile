@@ -33,7 +33,7 @@ BR_FW_SRCS   := $(filter-out $(BR)/core/fw/foo.c $(BR)/core/fw/brbhook.c,$(wildc
 BR_FMT_SRCS  := $(wildcard $(BR)/core/fmt/*.c)
 BR_MATH_SRCS := $(wildcard $(BR)/core/math/*.c)
 BR_PM_SRCS   := $(wildcard $(BR)/core/pixelmap/*.c)
-BR_V1DB_SRCS := $(filter-out $(BR)/core/v1db/horizon.c $(BR)/core/v1db/ot_trav.c $(BR)/core/v1db/query.c,$(wildcard $(BR)/core/v1db/*.c))
+BR_V1DB_SRCS := $(filter-out $(BR)/core/v1db/horizon.c $(BR)/core/v1db/ot_trav.c $(BR)/core/v1db/query.c $(BR)/core/v1db/prepmesh.c,$(wildcard $(BR)/core/v1db/*.c))
 BR_NULL_SRCS := $(wildcard $(BR)/core/nulldev/*.c)
 BR_HOST_SRCS := $(filter-out $(BR)/core/host/ports.c,$(wildcard $(BR)/core/host/*.c))
 BR_VFB_SRCS  := $(wildcard $(BR)/drivers/virtual_fb/*.c)
@@ -43,7 +43,6 @@ S3_SRCS      := $(wildcard $(ROOT)/src/S3/*.c)
 HARNESS_SRCS := \
 	$(ROOT)/src/harness/harness.c \
 	$(ROOT)/src/harness/harness_trace.c \
-	$(ROOT)/src/harness/audio/null.c \
 	$(ROOT)/src/harness/platforms/nds.c \
 	$(ROOT)/src/harness/os/nds.c
 
@@ -52,7 +51,7 @@ DR_SRCS := \
 	$(ROOT)/src/DETHRACE/pc-all/allsys.c \
 	$(ROOT)/src/DETHRACE/main.c
 
-PORT_SRCS := smackw32_null.c net_null.c host_null.c nds_race_state.c nds_menu_buffers.c nds_menu_view.c f3d_brender.c
+PORT_SRCS := smackw32_null.c net_null.c host_null.c nds_race_state.c nds_menu_buffers.c nds_menu_view.c nds_audio.c prepmesh.c f3d_brender.c
 
 F3D_SRCS := \
 	$(F3D)/src/core/fx32.c \
@@ -119,6 +118,7 @@ CFLAGS := -Os -std=gnu11 -w -fpermissive $(EXTRA) \
           $(ARCH) $(DEFINES) $(INCLUDES) \
           -ffunction-sections -fdata-sections -specs=$(SPECS)
 
+comma := ,
 LDFLAGS := $(ARCH) -L$(LIBNDS)/lib -Wl,-Map,$(MAP) -Wl,--gc-sections \
            -Wl,--wrap=BrZbBegin \
            -Wl,--wrap=BrZbSceneRenderBegin \
@@ -128,6 +128,8 @@ LDFLAGS := $(ARCH) -L$(LIBNDS)/lib -Wl,-Map,$(MAP) -Wl,--gc-sections \
            -Wl,--wrap=BrZbSceneRender \
            -Wl,--wrap=BrZbModelRender \
            -Wl,--wrap=DoInterfaceScreen \
+           -Wl,--wrap=BrFileRead \
+           $(if $(EXTRA),-Wl$(comma)--wrap=BrResAllocate) \
            -Wl,--start-group -lnds9 -lm -lc -Wl,--end-group -specs=$(SPECS)
 
 .PHONY: all docker size clean

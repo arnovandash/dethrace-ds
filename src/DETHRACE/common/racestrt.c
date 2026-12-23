@@ -1775,6 +1775,13 @@ tSO_result DoSelectRace(int* pSecond_time_around) {
     int old_current_race;
 
     suggested = SuggestRace();
+#ifdef NDS_DEV_LOG
+    extern int NDS_force_race;
+    if (NDS_force_race >= 0) {
+        suggested = NDS_force_race;
+        *pSecond_time_around = 0;
+    }
+#endif
     if (!*pSecond_time_around) {
         gProgram_state.current_race_index = suggested;
         SelectOpponents(&gCurrent_race);

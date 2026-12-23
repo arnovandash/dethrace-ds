@@ -16,6 +16,9 @@ extern int gKey_mapping[67];
 extern int NDS_IsDriving(void);
 extern int NDS_IsRaceFinished(void);
 extern int NDS_MenuWindow(int* x, int* y);
+extern void NDS_MenuForget(void);
+extern void NDS_AudioService(void);
+extern void NDS_AudioLog(void);
 
 static volatile br_uint_32 nds_vblanks = 0;
 static int bg_main = -1;
@@ -39,8 +42,11 @@ static void nds_debug_log(const char* s) {
 }
 
 // Free main memory, and the largest single piece: a race leaves little, and it breaks up over time.
-void NDS_LogFreeMemory(void) {
-    static unsigned lowest = 0xFFFFFFFF;
+// The stack is 9.7 KB. Functions with a bigger local array share this instead: loading models, denting and repairing a car,
+// loading opponent paths. None of them runs inside another. Largest user: 600 changed vertices of 16 bytes.
+unsigned NDS_big_local[600 * 4];
+
+unsigned NDS_LargestFree(void) {
     unsigned largest = 0;
     for (unsigned step = 1u << 20; step >= 1024; step >>= 1) {
         void* volatile p = malloc(largest + step); // volatile: the compiler removes an unused malloc
@@ -49,12 +55,19 @@ void NDS_LogFreeMemory(void) {
             largest += step;
         }
     }
+    return largest;
+}
+
+void NDS_LogFreeMemory(void) {
+    static unsigned lowest = 0xFFFFFFFF;
+    unsigned largest = NDS_LargestFree();
     if (largest < lowest) {
         lowest = largest;
     }
     char buf[80];
-    snprintf(buf, sizeof(buf), "DRDS|FREE|largest=%u lowest=%u", largest, lowest);
+    snprintf(buf, sizeof(buf), "DRDS|FREE|largest=%u lowest=%u s=%u", largest, lowest, (unsigned)(nds_vblanks / 60));
     nds_debug_log(buf);
+    NDS_AudioLog();
     printf("free %uK, lowest %uK\n", largest / 1024, lowest / 1024);
 }
 
@@ -228,10 +241,17 @@ static void NDS_CreateWindow(const char* title, int nWidth, int nHeight, tHarnes
 
 static void NDS_Swap(br_pixelmap* back_buffer) {
     last_screen_src = back_buffer;
+    NDS_AudioService();
     if (bg_main_gfx == NULL || back_buffer == NULL || back_buffer->pixels == NULL) {
         return;
     }
     const u8* src = (const u8*)back_buffer->pixels;
+    // Colour 0 is see-through. In the menus that must show black, not the sky of the 3D picture.
+    if (NDS_IsDriving()) {
+        videoBgEnable(0);
+    } else {
+        videoBgDisable(0);
+    }
     int sw = back_buffer->width;
     int sh = back_buffer->height;
     int row_bytes = back_buffer->row_bytes;
@@ -253,6 +273,9 @@ static void NDS_Swap(br_pixelmap* back_buffer) {
     }
     view_x = 32;
     view_y = 4;
+    if (NDS_IsDriving()) {
+        NDS_MenuForget();
+    }
     static u16 sx_map[256];
     static int sx_width = 0;
     if (sx_width != sw) {
