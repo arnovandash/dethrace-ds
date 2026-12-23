@@ -666,6 +666,9 @@ tRace_result MainGameLoop(void) {
         CalculateFrameRate();
         MungePedestrians(gFrame_period);
         CameraBugFix(&gProgram_state.current_car, camera_period);
+#ifdef NDS_CAMERA_LOG
+        NDS_LogCamera();
+#endif
         if (!gAction_replay_mode) {
             MungeHeadups();
             ProcessOilSpills(gFrame_period);

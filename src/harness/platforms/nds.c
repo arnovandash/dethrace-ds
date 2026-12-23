@@ -1,6 +1,7 @@
 #include <nds.h>
 #include <fat.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -10,7 +11,13 @@
 #include "harness/hooks.h"
 #include "harness/trace.h"
 
-static volatile br_uint_32 nds_vblank_ms = 0;
+extern br_uint_8 gScan_code[123][2];
+extern int gKey_mapping[67];
+extern int NDS_IsDriving(void);
+extern int NDS_IsRaceFinished(void);
+extern int NDS_MenuWindow(int* x, int* y);
+
+static volatile br_uint_32 nds_vblanks = 0;
 static int bg_main = -1;
 static u16* bg_main_gfx = NULL;
 static u16 nds_pal_mirror[256] = { 0 };
@@ -20,7 +27,7 @@ static br_uint_32 prev_keys = 0;
 static br_pixelmap* last_screen_src = NULL;
 
 static void nds_on_vblank(void) {
-    nds_vblank_ms += 17;
+    nds_vblanks++;
 }
 
 static void nds_debug_log(const char* s) {
@@ -31,26 +38,96 @@ static void nds_debug_log(const char* s) {
     *out = '\n';
 }
 
+// Free main memory, and the largest single piece: a race leaves little, and it breaks up over time.
+void NDS_LogFreeMemory(void) {
+    static unsigned lowest = 0xFFFFFFFF;
+    unsigned largest = 0;
+    for (unsigned step = 1u << 20; step >= 1024; step >>= 1) {
+        void* volatile p = malloc(largest + step); // volatile: the compiler removes an unused malloc
+        if (p != NULL) {
+            free(p);
+            largest += step;
+        }
+    }
+    if (largest < lowest) {
+        lowest = largest;
+    }
+    char buf[80];
+    snprintf(buf, sizeof(buf), "DRDS|FREE|largest=%u lowest=%u", largest, lowest);
+    nds_debug_log(buf);
+    printf("free %uK, lowest %uK\n", largest / 1024, lowest / 1024);
+}
+
+void NDS_DebugLog(const char* s) {
+    nds_debug_log(s);
+}
+
+void NDS_LogMenu(int items, int flic) {
+    char buf[48];
+    snprintf(buf, sizeof(buf), "DRDS|MENU|items=%d flic=%d", items, flic);
+    nds_debug_log(buf);
+}
+
 static void set_scancode(int scancode, int pressed) {
-    if (pressed) {
+    if (pressed && scancode != 0) {
         key_state[scancode >> 5] |= (1u << (scancode & 31));
     }
 }
+
+// Presses whatever key the game's own key map (DATA/KEYMAP_n.TXT) has for this action.
+static void set_action(int action, int pressed) {
+    int key = gKey_mapping[action];
+    if (pressed && key >= 0 && key < 123) {
+        set_scancode(gScan_code[key][0], 1);
+    }
+}
+
+// Same numbers as PollCarControls and keymapcodes in the game code.
+enum {
+    ACTION_MOVE_UP = 30,
+    ACTION_MOVE_DOWN = 31,
+    ACTION_MOVE_LEFT = 32,
+    ACTION_MOVE_RIGHT = 33,
+    ACTION_REPAIR = 44,
+    ACTION_STEER_LEFT = 46,
+    ACTION_STEER_RIGHT = 47,
+    ACTION_ACCELERATE = 48,
+    ACTION_BRAKE_REVERSE = 49,
+    ACTION_HANDBRAKE = 53,
+    ACTION_MAP = 56,
+    ACTION_RECOVER = 59,
+};
 
 static void NDS_ProcessWindowMessages(void) {
     scanKeys();
     br_uint_32 held = keysHeld();
     memset(key_state, 0, sizeof(key_state));
 
-    set_scancode(SCANCODE_UP, (held & (KEY_UP | KEY_A)) != 0);
-    set_scancode(SCANCODE_DOWN, (held & (KEY_DOWN | KEY_B)) != 0);
-    set_scancode(SCANCODE_LEFT, (held & KEY_LEFT) != 0);
-    set_scancode(SCANCODE_RIGHT, (held & KEY_RIGHT) != 0);
-    set_scancode(SCANCODE_SPACE, (held & KEY_Y) != 0);
-    set_scancode(SCANCODE_RETURN, (held & KEY_START) != 0);
-    set_scancode(SCANCODE_BACK, (held & KEY_SELECT) != 0);
-    set_scancode(SCANCODE_ESCAPE, (held & KEY_X) != 0);
-    set_scancode(SCANCODE_C, (held & (KEY_L | KEY_R)) != 0);
+    if (NDS_IsDriving()) {
+        // Driving. The arrow keys only move the camera (or the map), so they need L held.
+        int camera = (held & KEY_L) != 0;
+        set_action(camera ? ACTION_MOVE_LEFT : ACTION_STEER_LEFT, held & KEY_LEFT);
+        set_action(camera ? ACTION_MOVE_RIGHT : ACTION_STEER_RIGHT, held & KEY_RIGHT);
+        set_action(ACTION_MOVE_UP, camera && (held & KEY_UP));
+        set_action(ACTION_MOVE_DOWN, camera && (held & KEY_DOWN));
+        set_action(ACTION_ACCELERATE, held & KEY_A);
+        set_action(ACTION_BRAKE_REVERSE, held & KEY_B);
+        set_action(ACTION_HANDBRAKE, held & KEY_R);
+        set_action(ACTION_REPAIR, held & KEY_Y);
+        set_action(ACTION_MAP, held & KEY_X);
+        set_action(ACTION_RECOVER, held & KEY_SELECT);
+        // After the finish the game waits for Return to skip the bonus count.
+        set_scancode(NDS_IsRaceFinished() ? SCANCODE_RETURN : SCANCODE_ESCAPE, held & KEY_START);
+    } else {
+        set_scancode(SCANCODE_UP, held & KEY_UP);
+        set_scancode(SCANCODE_DOWN, held & KEY_DOWN);
+        set_scancode(SCANCODE_LEFT, held & KEY_LEFT);
+        set_scancode(SCANCODE_RIGHT, held & KEY_RIGHT);
+        set_scancode(SCANCODE_RETURN, held & (KEY_A | KEY_START));
+        set_scancode(SCANCODE_ESCAPE, held & (KEY_B | KEY_X));
+        set_scancode(SCANCODE_SPACE, held & KEY_Y);
+        set_scancode(SCANCODE_BACK, held & KEY_SELECT);
+    }
 
     if (held != prev_keys && gKeyHandler_func != NULL) {
         gKeyHandler_func();
@@ -58,15 +135,16 @@ static void NDS_ProcessWindowMessages(void) {
     prev_keys = held;
 }
 
-static void NDS_Sleep(br_uint_32 dwMilliseconds) {
-    br_uint_32 target = nds_vblank_ms + dwMilliseconds;
-    while ((int32_t)(nds_vblank_ms - target) < 0) {
-        swiWaitForVBlank();
-    }
+// The DS shows 59.8261 pictures a second.
+static br_uint_32 NDS_GetTicks(void) {
+    return (br_uint_32)(((unsigned long long)nds_vblanks * 16715u) / 1000u);
 }
 
-static br_uint_32 NDS_GetTicks(void) {
-    return nds_vblank_ms;
+static void NDS_Sleep(br_uint_32 dwMilliseconds) {
+    br_uint_32 target = NDS_GetTicks() + dwMilliseconds;
+    while ((int32_t)(NDS_GetTicks() - target) < 0) {
+        swiWaitForVBlank();
+    }
 }
 
 static int NDS_ShowCursor(int show) {
@@ -157,15 +235,39 @@ static void NDS_Swap(br_pixelmap* back_buffer) {
     int sw = back_buffer->width;
     int sh = back_buffer->height;
     int row_bytes = back_buffer->row_bytes;
+    static int view_x = 32, view_y = 4;
+    int want_x, want_y;
+    // Hold R in a menu to see the whole screen, squeezed.
+    if (sw == 320 && sh == 200 && !NDS_IsDriving() && NDS_MenuWindow(&want_x, &want_y) && !(keysHeld() & KEY_R)) {
+        int dx = want_x - view_x, dy = want_y - view_y;
+        view_x += dx > 8 ? 8 : dx < -8 ? -8 : dx;
+        view_y += dy > 8 ? 8 : dy < -8 ? -8 : dy;
+        for (int y = 0; y < 192; y++) {
+            const u8* s = src + (view_y + y) * row_bytes + view_x;
+            u16* d = bg_main_gfx + y * 128;
+            for (int x = 0; x < 256; x += 2) {
+                *d++ = (u16)(s[x] | (s[x + 1] << 8));
+            }
+        }
+        return;
+    }
+    view_x = 32;
+    view_y = 4;
+    static u16 sx_map[256];
+    static int sx_width = 0;
+    if (sx_width != sw) {
+        sx_width = sw;
+        for (int x = 0; x < 256; x++) {
+            sx_map[x] = (u16)((x * sw) / 256);
+        }
+    }
     // Scale/blit onto 256x192 8bpp bitmap (stride 256 bytes = 128 u16s)
     for (int y = 0; y < 192; y++) {
         int sy = (y * sh) / 192;
         const u8* srow = src + sy * row_bytes;
         u16* drow = bg_main_gfx + (y * 128);
         for (int x = 0; x < 256; x += 2) {
-            int sx0 = (x * sw) / 256;
-            int sx1 = ((x + 1) * sw) / 256;
-            drow[x >> 1] = (u16)srow[sx0] | ((u16)srow[sx1] << 8);
+            drow[x >> 1] = (u16)srow[sx_map[x]] | ((u16)srow[sx_map[x + 1]] << 8);
         }
     }
 }

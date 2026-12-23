@@ -323,6 +323,12 @@ tAdd_to_storage_result AddPixelmapToStorage(tBrender_storage* pStorage_space, br
         pThe_pm = PurifiedPixelmap(pThe_pm);
         *pThe_pm_ptr = pThe_pm;
 #endif
+#ifdef __NDS__
+        if (pStorage_space == &gTrack_storage_space) {
+            extern void NDS_ShrinkTexture(br_pixelmap* pm);
+            NDS_ShrinkTexture(pThe_pm);
+        }
+#endif
         pStorage_space->pixelmaps[pStorage_space->pixelmaps_count] = pThe_pm;
         pStorage_space->pixelmaps_count++;
         return eStorage_allocated;

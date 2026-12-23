@@ -70,17 +70,35 @@ br_pixelmap* gDials_pix;
 // GLOBAL: CARM95 0x0053d4e8
 int gCurrent_key;
 
+#ifdef __NDS__
+// DIALSTCK.PIX holds 25 dial positions of 96x64 below each other, 150 KB: too much next to a race.
+// Only the position on screen is kept; the pixels start 64 bytes into the file.
+static FILE* gDials_file;
+
+static void LoadDialStage(int pStage) {
+    fseek(gDials_file, 64 + pStage * 96 * 64, SEEK_SET);
+    fread(gDials_pix->pixels, 1, 96 * 64, gDials_file);
+}
+#endif
+
 // IDA: void __usercall DrawDial(int pWhich_one@<EAX>, int pWhich_stage@<EDX>)
 // FUNCTION: CARM95 0x0049990d
 void DrawDial(int pWhich_one, int pWhich_stage) {
 
     RemoveTransientBitmaps(1);
+#ifdef __NDS__
+    LoadDialStage(pWhich_stage);
+#endif
     DRPixelmapRectangleMaskedCopy(gBack_screen,
         gCurrent_graf_data->dial__x[pWhich_one],
         gCurrent_graf_data->dial__y[pWhich_one],
         gDials_pix,
         0,
+#ifdef __NDS__
+        0,
+#else
         pWhich_stage * 64,
+#endif
         gDials_pix->width,
         64);
     ProcessFlicQueue(gFrame_period);
@@ -1468,7 +1486,16 @@ void DoControlOptions(void) {
 // FUNCTION: CARM95 0x0049b5b2
 void LoadSoundOptionsData(void) {
 
+#ifdef __NDS__
+    tPath_name the_path;
+
+    PathCat(the_path, gApplication_path, "PIXELMAP");
+    PathCat(the_path, the_path, "DIALSTCK.PIX");
+    gDials_file = DRfopen(the_path, "rb");
+    gDials_pix = gDials_file == NULL ? NULL : BrPixelmapAllocate(BR_PMT_INDEX_8, 96, 64, NULL, 0);
+#else
     gDials_pix = LoadPixelmap("DIALSTCK.PIX");
+#endif
     if (gDials_pix == NULL) {
         FatalError(kFatalError_LoadDialsPix);
     }
@@ -1479,6 +1506,9 @@ void LoadSoundOptionsData(void) {
 void FreeSoundOptionsData(void) {
 
     BrPixelmapFree(gDials_pix);
+#ifdef __NDS__
+    fclose(gDials_file);
+#endif
 }
 
 // IDA: void __cdecl DrawDisabledOptions()

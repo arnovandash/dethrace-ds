@@ -1,4 +1,7 @@
 #include "flicplay.h"
+#ifdef __NDS__
+#include "nds_menu_buffers.h"
+#endif
 #include "brender.h"
 #include "displays.h"
 #include "drmem.h"
@@ -756,17 +759,31 @@ int StartFlic(char* pFile_name, int pIndex, tFlic_descriptor_ptr pFlic_info, tU3
             FatalError(kFatalError_LoadFlicFile_S, pFile_name);
         }
         total_size = GetFileLength(pFlic_info->f);
-        if (total_size < 75000) {
+#ifdef __NDS__
+#define FLIC_BUFFER_SIZE NDS_FLIC_BUFFER_SIZE
+#else
+#define FLIC_BUFFER_SIZE 75000
+#endif
+        if (total_size < FLIC_BUFFER_SIZE) {
             pFlic_info->bytes_in_buffer = total_size;
         } else {
-            pFlic_info->bytes_in_buffer = 75000;
+            pFlic_info->bytes_in_buffer = FLIC_BUFFER_SIZE;
         }
+#ifdef __NDS__
+        if (pFlic_info->data_start == NULL && total_size > 8192) {
+            pFlic_info->data_start = NDS_BufferAlloc(NDS_BUFFER_FLIC, pFlic_info->bytes_in_buffer);
+        }
+#endif
         if (pFlic_info->data_start == NULL) {
             pFlic_info->data_start = BrMemAllocate(pFlic_info->bytes_in_buffer, kMem_flic_data);
         }
 
         pFlic_info->data = pFlic_info->data_start;
+#ifdef __NDS__
+        NDS_BufferRead(pFlic_info->data, pFlic_info->bytes_in_buffer, pFlic_info->f);
+#else
         fread(pFlic_info->data, 1, pFlic_info->bytes_in_buffer, pFlic_info->f);
+#endif
         strcpy(gLast_flic_name, pFile_name);
         pFlic_info->bytes_still_to_be_read = total_size - pFlic_info->bytes_in_buffer;
     } else {
@@ -851,7 +868,10 @@ void FreeFlicPaletteAllocate(void) {
 int EndFlic(tFlic_descriptor_ptr pFlic_info) {
 
     if (pFlic_info->f != NULL) {
-        BrMemFree(pFlic_info->data_start);
+#ifdef __NDS__
+        if (!NDS_BufferFree(pFlic_info->data_start))
+#endif
+            BrMemFree(pFlic_info->data_start);
         pFlic_info->data_start = NULL;
         fclose(pFlic_info->f);
         pFlic_info->f = NULL;
@@ -1505,7 +1525,9 @@ int PlayNextFlicFrame2(tFlic_descriptor* pFlic_info, int pPanel_flic) {
     }
     if (pFlic_info->f != NULL && pFlic_info->bytes_still_to_be_read) {
         data_knocked_off = pFlic_info->data - pFlic_info->data_start;
-#ifdef DETHRACE_FIX_BUGS
+#if defined(__NDS__)
+        NDS_BufferCopy(pFlic_info->data_start, pFlic_info->data, pFlic_info->bytes_in_buffer - data_knocked_off);
+#elif defined(DETHRACE_FIX_BUGS)
         memmove(pFlic_info->data_start, pFlic_info->data, pFlic_info->bytes_in_buffer - data_knocked_off);
 #else
         memcpy(pFlic_info->data_start, pFlic_info->data, pFlic_info->bytes_in_buffer - data_knocked_off);
@@ -1519,7 +1541,11 @@ int PlayNextFlicFrame2(tFlic_descriptor* pFlic_info, int pPanel_flic) {
             read_amount = data_knocked_off;
         }
         if (read_amount != 0) {
+#ifdef __NDS__
+            NDS_BufferRead(&pFlic_info->data_start[pFlic_info->bytes_in_buffer], read_amount, pFlic_info->f);
+#else
             fread(&pFlic_info->data_start[pFlic_info->bytes_in_buffer], 1, read_amount, pFlic_info->f);
+#endif
         }
         pFlic_info->bytes_in_buffer += read_amount;
         pFlic_info->bytes_still_to_be_read -= read_amount;

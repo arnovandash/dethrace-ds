@@ -5789,6 +5789,11 @@ int CollideCamera2(br_vector3* car_pos, br_vector3* cam_pos, br_vector3* old_cam
                 sa = BrVector3LengthSquared(&tv);
                 sb = BrVector3Dot(&tv, &b);
                 sc = BrVector3LengthSquared(&b) - gMin_camera_car_distance * gMin_camera_car_distance;
+#ifdef __NDS__
+                // The original formula lifts the camera too far, and drops it again in one picture when the
+                // wall is a little further away. With twice the product the lift starts from zero.
+                sb *= 2.0f;
+#endif
                 ts = sb * sb - sc * sa * 4.0f;
                 if (ts >= 0.f && sa != 0.f) {
                     alpha = (sqrt(ts) + -sb) / (sa * 2.0f);

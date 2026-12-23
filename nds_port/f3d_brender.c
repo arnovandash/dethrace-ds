@@ -13,6 +13,7 @@
 #include <string.h>
 
 extern const uint16_t* NDS_GetPaletteBGR555(void);
+extern void NDS_LogFreeMemory(void);
 extern int gRendering_mirror;
 extern br_actor* g2d_camera;
 #define F3D_RGB15(r, g, b) ((uint16_t)(((r) & 31) | (((g) & 31) << 5) | (((b) & 31) << 10)))
@@ -23,7 +24,23 @@ extern br_actor* g2d_camera;
 
 #define F3D_MAX_TEX_CACHE 96
 #define F3D_MAX_TEX_DIM   64
-#define F3D_FRAME_TRI_BUDGET 1750
+#define F3D_MAX_DRAWS 192
+#define F3D_ITCM __attribute__((section(".itcm.text"), noinline, long_call))
+
+// Models found by the actor walk, drawn nearest first when the scene ends.
+typedef struct {
+    struct v11model* model;
+    br_material* material;
+    br_matrix34 world;
+    int32_t depth; // nearest point to the camera, 20.12
+} f3d_draw_item;
+
+static f3d_draw_item f3d_draws[F3D_MAX_DRAWS];
+static uint16_t f3d_order[F3D_MAX_DRAWS];
+static int f3d_draw_count = 0;
+static uint32_t f3d_draws_lost = 0;
+// Triangles sent, including those the hardware hides. Follows what it kept in the last picture.
+static uint32_t f3d_tri_budget = 2500;
 
 typedef struct {
     br_pixelmap* pm;
@@ -40,6 +57,11 @@ static int f3d_in_scene = 0;
 static uint32_t f3d_scene_frames = 0;
 static uint32_t f3d_frame_actors = 0;
 static uint32_t f3d_frame_tris = 0;
+// Timer 3 runs freely at 33.5 MHz / 1024: 30.6 us a tick, wraps after 2 s.
+#define F3D_TICKS() (*(volatile uint16_t*)0x0400010C)
+static uint32_t f3d_draw_ticks = 0;
+static uint32_t f3d_all_ticks = 0;
+static uint16_t f3d_begin_tick = 0;
 static float f3d_cam_yon = 120.0f;
 static br_matrix34 f3d_view_mat;
 
@@ -58,29 +80,36 @@ static inline fx32 float_to_fx(float v) {
     return (fx32)scaled;
 }
 
-static inline int16_t float_to_vtx16(float v) {
-    int32_t x = (int32_t)(v * 4096.0f);
-    if (x > 32767) return 32767;
-    if (x < -32768) return -32768;
-    return (int16_t)x;
+// The DS has no floating point hardware. A float times a power of two is only a shift.
+static inline int32_t float_bits_to_fixed(uint32_t bits, int shift) {
+    int e = (int)((bits >> 23) & 0xFF);
+    if (e == 0) {
+        return 0;
+    }
+    int32_t m = (int32_t)((bits & 0x7FFFFF) | 0x800000);
+    int s = 150 - shift - e;
+    if (s >= 24) {
+        return 0;
+    }
+    if (s >= 0) {
+        m >>= s;
+    } else if (s >= -7) {
+        m <<= -s;
+    } else {
+        m = 0x7FFFFFFF;
+    }
+    return (bits >> 31) ? -m : m;
 }
 
-static inline uint32_t pack_normal(float nx, float ny, float nz) {
-    int32_t ix = (int32_t)(nx * 511.0f);
-    int32_t iy = (int32_t)(ny * 511.0f);
-    int32_t iz = (int32_t)(nz * 511.0f);
-    if (ix > 511) ix = 511; else if (ix < -512) ix = -512;
-    if (iy > 511) iy = 511; else if (iy < -512) iy = -512;
-    if (iz > 511) iz = 511; else if (iz < -512) iz = -512;
-    return ((uint32_t)(iz & 0x3FF) << 20) | ((uint32_t)(iy & 0x3FF) << 10) | (uint32_t)(ix & 0x3FF);
+static inline uint32_t float_bits(const br_scalar* v) {
+    union { float f; uint32_t u; } x = { .f = *v };
+    return x.u;
 }
 
-static inline uint32_t pack_texcoord(float u, float v, uint16_t w, uint16_t h) {
-    int32_t s = (int32_t)(u * (float)w * 16.0f);
-    int32_t t = (int32_t)(v * (float)h * 16.0f);
-    if (s > 32767) s = 32767; else if (s < -32768) s = -32768;
-    if (t > 32767) t = 32767; else if (t < -32768) t = -32768;
-    return ((uint32_t)(t & 0xFFFF) << 16) | (uint32_t)(s & 0xFFFF);
+#define TO_FIXED(v, shift) float_bits_to_fixed(float_bits(&(v)), (shift))
+
+static inline int32_t clamp_s(int32_t v, int32_t lo, int32_t hi) {
+    return v < lo ? lo : v > hi ? hi : v;
 }
 
 static int pot_size_code(uint16_t dim) {
@@ -98,6 +127,29 @@ static uint16_t clamp_pot_dim(int dim) {
     if (dim <= 16) return 16;
     if (dim <= 32) return 32;
     return 64;
+}
+
+// Textures are drawn at 64x64 at most, so larger track textures (64 KB each) only waste main memory.
+void NDS_ShrinkTexture(br_pixelmap* pm) {
+    if (pm->type != BR_PMT_INDEX_8 || pm->pixels == NULL || (pm->width <= F3D_MAX_TEX_DIM && pm->height <= F3D_MAX_TEX_DIM)) {
+        return;
+    }
+    int w = clamp_pot_dim(pm->width), h = clamp_pot_dim(pm->height);
+    uint8_t* small = BrResAllocate(pm, w * h, BR_MEMORY_PIXELS);
+    if (small == NULL) {
+        return;
+    }
+    const uint8_t* old = (const uint8_t*)pm->pixels;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            small[y * w + x] = old[(y * pm->height / h) * pm->row_bytes + x * pm->width / w];
+        }
+    }
+    BrResFree(pm->pixels);
+    pm->pixels = small;
+    pm->width = w;
+    pm->height = h;
+    pm->row_bytes = w;
 }
 
 static int f3d_get_or_upload_texture(br_pixelmap* pm, uint16_t* out_w, uint16_t* out_h) {
@@ -150,7 +202,7 @@ static int f3d_get_or_upload_texture(br_pixelmap* pm, uint16_t* out_w, uint16_t*
         .width = dw,
         .height = dh,
         .format = 4, // TEX_FMT_PAL256
-        .flags = 0x03, // REPEAT_S | REPEAT_T
+        .flags = 0x07, // REPEAT_S | REPEAT_T | palette entry 0 is see-through, as in the original
     };
     int slot = f3d_backend_load_texture_raw(&desc);
     f3d_tex_cache[f3d_tex_cache_count++] = (f3d_tex_entry){
@@ -267,10 +319,19 @@ void BR_PUBLIC_ENTRY __wrap_BrZbSceneRenderBegin(
     f3d_backend_begin_frame(proj, view);
     f3d_backend_set_light((f3d_vec3){ FX(0.4f), FX(-0.8f), FX(-0.4f) }, F3D_RGB15(31, 31, 29));
 
+    if (f3d_scene_frames == 0) {
+        *(volatile uint16_t*)0x0400010E = 0x83;
+    }
+    uint16_t now = F3D_TICKS();
+    if (f3d_scene_frames != 0) {
+        f3d_all_ticks += (uint16_t)(now - f3d_begin_tick);
+    }
+    f3d_begin_tick = now;
     f3d_in_scene = 1;
     f3d_scene_frames++;
     f3d_frame_actors = 0;
     f3d_frame_tris = 0;
+    f3d_draw_count = 0;
 }
 
 void BR_PUBLIC_ENTRY __wrap_BrZbSceneRenderContinue(
@@ -284,7 +345,7 @@ void BR_PUBLIC_ENTRY __wrap_BrZbSceneRenderContinue(
     (void)depth_buffer;
 }
 
-static void f3d_draw_model(br_actor* actor, const br_matrix34* world_mat) {
+static void f3d_collect_model(br_actor* actor, const br_matrix34* world_mat) {
     br_model* model = actor->model;
     if (model == NULL || model->prepared == NULL) {
         return;
@@ -300,59 +361,113 @@ static void f3d_draw_model(br_actor* actor, const br_matrix34* world_mat) {
     br_vector3 cam_ctr;
     BrMatrix34ApplyP(&cam_ctr, &world_ctr, &f3d_view_mat);
     float r = v11m->radius;
-    if (cam_ctr.v[2] - r > -0.05f || -cam_ctr.v[2] - r > f3d_cam_yon) {
+    float neg_z = -cam_ctr.v[2];
+    if (neg_z + r < 0.05f || neg_z - r > f3d_cam_yon) {
         return;
     }
-    // Simple horizontal + vertical frustum reject
-    float neg_z = -cam_ctr.v[2];
     if (neg_z > r && ((fabsf(cam_ctr.v[0]) - r) > neg_z * 1.05f || (fabsf(cam_ctr.v[1]) - r) > neg_z * 0.90f)) {
         return;
     }
+    if (f3d_draw_count >= F3D_MAX_DRAWS) {
+        f3d_draws_lost++;
+        return;
+    }
+    f3d_draw_item* d = &f3d_draws[f3d_draw_count];
+    d->model = v11m;
+    d->material = actor->material;
+    d->world = *world_mat;
+    d->depth = float_to_fx(neg_z - r);
+    f3d_order[f3d_draw_count] = (uint16_t)f3d_draw_count;
+    f3d_draw_count++;
+}
 
-    // Find max abs coordinate across groups so VTX_16 fits [-8, +8)
-    float max_abs = 0.0f;
+// Largest exponent in the model: coordinates stay below 2^(result - 126).
+F3D_ITCM static int f3d_model_exponent(const struct v11model* v11m) {
+    uint32_t max = 0;
     for (int g = 0; g < v11m->ngroups; g++) {
-        struct v11group* grp = &v11m->groups[g];
-        for (int v = 0; v < grp->nvertices; v++) {
-            float ax = fabsf(grp->position[v].v[0]);
-            float ay = fabsf(grp->position[v].v[1]);
-            float az = fabsf(grp->position[v].v[2]);
-            if (ax > max_abs) max_abs = ax;
-            if (ay > max_abs) max_abs = ay;
-            if (az > max_abs) max_abs = az;
+        const uint32_t* v = (const uint32_t*)v11m->groups[g].position;
+        const uint32_t* end = v + v11m->groups[g].nvertices * 3;
+        while (v < end) {
+            uint32_t a = *v++ & 0x7FFFFFFF;
+            if (a > max) {
+                max = a;
+            }
         }
     }
-    float scale = (max_abs > 7.0f) ? (max_abs / 7.0f) : 1.0f;
-    float inv_scale = 1.0f / scale;
+    return (int)(max >> 23);
+}
 
-    fx32 mtx[12] = {
-        float_to_fx(world_mat->m[0][0] * scale), float_to_fx(world_mat->m[0][1] * scale), float_to_fx(world_mat->m[0][2] * scale),
-        float_to_fx(world_mat->m[1][0] * scale), float_to_fx(world_mat->m[1][1] * scale), float_to_fx(world_mat->m[1][2] * scale),
-        float_to_fx(world_mat->m[2][0] * scale), float_to_fx(world_mat->m[2][1] * scale), float_to_fx(world_mat->m[2][2] * scale),
-        float_to_fx(world_mat->m[3][0]),         float_to_fx(world_mat->m[3][1]),         float_to_fx(world_mat->m[3][2]),
-    };
+F3D_ITCM static void f3d_send_group(const struct v11group* grp, int vtx_shift, int nrm_shift, int s_shift, int t_shift, bool textured, bool lit) {
+    for (int f = 0; f < grp->nfaces; f++) {
+        const uint16_t* idx = grp->vertex_numbers[f].v;
+        int32_t s[3], t[3], bs = 0, bt = 0;
+        if (textured) {
+            for (int k = 0; k < 3; k++) {
+                s[k] = TO_FIXED(grp->map[idx[k]].v[0], s_shift);
+                t[k] = TO_FIXED(grp->map[idx[k]].v[1], t_shift);
+            }
+            // Whole repeats off, so the 12.4 range is not exceeded
+            bs = s[0] < s[1] ? s[0] : s[1];
+            bs = ((s[2] < bs ? s[2] : bs) >> s_shift) << s_shift;
+            bt = t[0] < t[1] ? t[0] : t[1];
+            bt = ((t[2] < bt ? t[2] : bt) >> t_shift) << t_shift;
+        }
+        for (int k = 0; k < 3; k++) {
+            int vi = idx[k];
+            if (textured) {
+                int32_t ss = clamp_s(s[k] - bs, -32768, 32767), tt = clamp_s(t[k] - bt, -32768, 32767);
+                GX_CMD(GXCMD_TEXCOORD) = ((uint32_t)tt << 16) | ((uint32_t)ss & 0xFFFF);
+            }
+            if (lit) {
+                const br_scalar* n = grp->normal[vi].v;
+                int32_t nx = clamp_s(TO_FIXED(n[0], nrm_shift), -512, 511);
+                int32_t ny = clamp_s(TO_FIXED(n[1], nrm_shift), -512, 511);
+                int32_t nz = clamp_s(TO_FIXED(n[2], nrm_shift), -512, 511);
+                GX_CMD(GXCMD_NORMAL) = ((uint32_t)(nz & 0x3FF) << 20) | ((uint32_t)(ny & 0x3FF) << 10) | (uint32_t)(nx & 0x3FF);
+            }
+            const br_scalar* p = grp->position[vi].v;
+            int32_t x = TO_FIXED(p[0], vtx_shift), y = TO_FIXED(p[1], vtx_shift), z = TO_FIXED(p[2], vtx_shift);
+            GX_CMD(GXCMD_VTX_16) = ((uint32_t)y << 16) | ((uint32_t)x & 0xFFFF);
+            GX_CMD(GXCMD_VTX_16) = (uint32_t)z & 0xFFFF;
+        }
+    }
+}
+
+static int log2_dim(int dim) {
+    return 31 - __builtin_clz((unsigned)dim);
+}
+
+static void f3d_draw_item_now(const f3d_draw_item* d) {
+    const struct v11model* v11m = d->model;
+    // VTX_16 holds [-8, 8): larger models are halved until they fit and the matrix doubles them back.
+    int up = f3d_model_exponent(v11m) - 126 - 3;
+    if (up < 0) {
+        up = 0;
+    }
 
     GX_CMD(GXCMD_MTX_PUSH) = 0;
     GX_FIFO = GXCMD_MTX_MULT_4x3;
-    for (int i = 0; i < 12; i++) {
-        GX_FIFO = (uint32_t)mtx[i];
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 3; j++) {
+            GX_FIFO = (uint32_t)TO_FIXED(d->world.m[i][j], i < 3 ? 12 + up : 12);
+        }
     }
 
     const uint16_t* pal = NDS_GetPaletteBGR555();
     f3d_frame_actors++;
 
     for (int g = 0; g < v11m->ngroups; g++) {
-        struct v11group* grp = &v11m->groups[g];
+        const struct v11group* grp = &v11m->groups[g];
         if (grp->nfaces == 0) {
             continue;
         }
-        if (f3d_frame_tris + grp->nfaces > F3D_FRAME_TRI_BUDGET) {
+        if (f3d_frame_tris + grp->nfaces > f3d_tri_budget) {
             break;
         }
 
         br_material* mat = (br_material*)grp->user;
         if (mat == NULL) {
-            mat = actor->material;
+            mat = d->material;
         }
 
         uint16_t tw = 16, th = 16;
@@ -362,6 +477,7 @@ static void f3d_draw_model(br_actor* actor, const br_matrix34* world_mat) {
         }
 
         bool textured = f3d_backend_bind_texture(slot);
+        bool lit = mat == NULL || (mat->flags & BR_MATF_LIGHT);
         uint16_t dif = F3D_RGB15(31, 31, 31);
         uint16_t amb = F3D_RGB15(14, 14, 15);
         if (!textured && mat != NULL) {
@@ -371,43 +487,17 @@ static void f3d_draw_model(br_actor* actor, const br_matrix34* world_mat) {
         }
 
         uint32_t cull = (mat != NULL && (mat->flags & BR_MATF_TWO_SIDED)) ? 0xC0u : 0x80u;
-        GX_CMD(GXCMD_DIF_AMB) = (uint32_t)dif | ((uint32_t)amb << 16) | 0x8000u;
-        GX_CMD(GXCMD_SPE_EMI) = 0;
-        GX_CMD(GXCMD_POLYGON_ATTR) = 0x01u | cull | (31u << 16);
+        if (lit) {
+            GX_CMD(GXCMD_DIF_AMB) = (uint32_t)dif | ((uint32_t)amb << 16);
+            GX_CMD(GXCMD_SPE_EMI) = 0;
+        } else {
+            GX_CMD(GXCMD_COLOR) = dif;
+        }
+        GX_CMD(GXCMD_POLYGON_ATTR) = (lit ? 0x01u : 0u) | cull | (31u << 16);
 
         GX_CMD(GXCMD_BEGIN_VTXS) = 0; // GL_TRIANGLES
-        for (int f = 0; f < grp->nfaces; f++) {
-            uint16_t i0 = grp->vertex_numbers[f].v[0];
-            uint16_t i1 = grp->vertex_numbers[f].v[1];
-            uint16_t i2 = grp->vertex_numbers[f].v[2];
-
-            float u0 = grp->map[i0].v[0], v0 = grp->map[i0].v[1];
-            float u1 = grp->map[i1].v[0], v1 = grp->map[i1].v[1];
-            float u2 = grp->map[i2].v[0], v2 = grp->map[i2].v[1];
-            float min_u = u0 < u1 ? (u0 < u2 ? u0 : u2) : (u1 < u2 ? u1 : u2);
-            float min_v = v0 < v1 ? (v0 < v2 ? v0 : v2) : (v1 < v2 ? v1 : v2);
-            float bu = floorf(min_u);
-            float bv = floorf(min_v);
-
-            uint16_t idx[3] = { i0, i1, i2 };
-            float us[3] = { u0 - bu, u1 - bu, u2 - bu };
-            float vs[3] = { v0 - bv, v1 - bv, v2 - bv };
-
-            for (int k = 0; k < 3; k++) {
-                uint16_t vi = idx[k];
-                if (textured) {
-                    GX_CMD(GXCMD_TEXCOORD) = pack_texcoord(us[k], vs[k], tw, th);
-                }
-                GX_CMD(GXCMD_NORMAL) = pack_normal(
-                    grp->normal[vi].v[0], grp->normal[vi].v[1], grp->normal[vi].v[2]);
-                int16_t vx = float_to_vtx16(grp->position[vi].v[0] * inv_scale);
-                int16_t vy = float_to_vtx16(grp->position[vi].v[1] * inv_scale);
-                int16_t vz = float_to_vtx16(grp->position[vi].v[2] * inv_scale);
-                GX_FIFO = GXCMD_VTX_16;
-                GX_FIFO = ((uint32_t)(uint16_t)vy << 16) | (uint32_t)(uint16_t)vx;
-                GX_FIFO = (uint32_t)(uint16_t)vz;
-            }
-        }
+        // The matrix also scales normals, so they shrink by the same amount.
+        f3d_send_group(grp, 12 - up, 9 - up, log2_dim(tw) + 4, log2_dim(th) + 4, textured, lit);
         GX_CMD(GXCMD_END_VTXS) = 0;
         f3d_frame_tris += grp->nfaces;
     }
@@ -415,8 +505,30 @@ static void f3d_draw_model(br_actor* actor, const br_matrix34* world_mat) {
     GX_CMD(GXCMD_MTX_POP) = 1;
 }
 
+static void f3d_draw_collected(void) {
+    const f3d_frame_stats* st = f3d_backend_stats(); // still the picture before
+    if (st->hw_polys > 1800 || st->hw_verts > 5500) {
+        f3d_tri_budget = f3d_tri_budget > 1500 ? f3d_tri_budget - 300 : 1200;
+    } else if (st->hw_polys < 1500 && st->hw_verts < 4900 && f3d_tri_budget < 4500) {
+        f3d_tri_budget += 100;
+    }
+    for (int i = 1; i < f3d_draw_count; i++) {
+        uint16_t o = f3d_order[i];
+        int32_t depth = f3d_draws[o].depth;
+        int j = i;
+        while (j > 0 && f3d_draws[f3d_order[j - 1]].depth > depth) {
+            f3d_order[j] = f3d_order[j - 1];
+            j--;
+        }
+        f3d_order[j] = o;
+    }
+    for (int i = 0; i < f3d_draw_count && f3d_frame_tris < f3d_tri_budget; i++) {
+        f3d_draw_item_now(&f3d_draws[f3d_order[i]]);
+    }
+}
+
 static void f3d_walk_actor(br_actor* actor, const br_matrix34* parent_world) {
-    if (actor == NULL || f3d_frame_tris >= F3D_FRAME_TRI_BUDGET) {
+    if (actor == NULL) {
         return;
     }
 
@@ -430,7 +542,7 @@ static void f3d_walk_actor(br_actor* actor, const br_matrix34* parent_world) {
     }
 
     if (actor->type == BR_ACTOR_MODEL && actor->render_style != BR_RSTYLE_NONE) {
-        f3d_draw_model(actor, &world);
+        f3d_collect_model(actor, &world);
     }
 
     for (br_actor* c = actor->children; c != NULL; c = c->next) {
@@ -439,7 +551,7 @@ static void f3d_walk_actor(br_actor* actor, const br_matrix34* parent_world) {
 }
 
 void BR_PUBLIC_ENTRY __wrap_BrZbSceneRenderAdd(br_actor* tree) {
-    if (!f3d_in_scene || tree == NULL || f3d_frame_tris >= F3D_FRAME_TRI_BUDGET) {
+    if (!f3d_in_scene || tree == NULL) {
         return;
     }
 
@@ -457,6 +569,8 @@ void BR_PUBLIC_ENTRY __wrap_BrZbSceneRenderEnd(void) {
         return;
     }
     f3d_in_scene = 0;
+    f3d_draw_collected();
+    f3d_draw_ticks += (uint16_t)(F3D_TICKS() - f3d_begin_tick);
     f3d_backend_end_frame();
 
     if (f3d_scene_frames == 1 || (f3d_scene_frames % 60) == 0) {
@@ -473,6 +587,14 @@ void BR_PUBLIC_ENTRY __wrap_BrZbSceneRenderEnd(void) {
             (unsigned)err.polys_dropped,
             (unsigned)err.lines_late);
         f3d_dbg(buf);
+        unsigned all_ms = (unsigned)((uint64_t)f3d_all_ticks * 1024u / 33514u / 60u);
+        unsigned draw_ms = (unsigned)((uint64_t)f3d_draw_ticks * 1024u / 33514u / 60u);
+        f3d_all_ticks = f3d_draw_ticks = 0;
+        snprintf(buf, sizeof(buf), "DRDS|TIME|frame_ms=%u draw_ms=%u speed=%d", all_ms, draw_ms,
+            (int)(gProgram_state.current_car.speedo_speed * 1000.0f));
+        f3d_dbg(buf);
+        NDS_LogFreeMemory();
+        printf("%ums/picture, drawing %ums\n", all_ms, draw_ms);
         printf("F%u a=%u t=%u hw=%u d=%u l=%u\n",
             (unsigned)f3d_scene_frames,
             (unsigned)f3d_frame_actors,

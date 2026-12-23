@@ -52,7 +52,7 @@ DR_SRCS := \
 	$(ROOT)/src/DETHRACE/pc-all/allsys.c \
 	$(ROOT)/src/DETHRACE/main.c
 
-PORT_SRCS := smackw32_null.c net_null.c host_null.c f3d_brender.c
+PORT_SRCS := smackw32_null.c net_null.c host_null.c nds_race_state.c nds_menu_buffers.c nds_menu_view.c f3d_brender.c
 
 F3D_SRCS := \
 	$(F3D)/src/core/fx32.c \
@@ -115,7 +115,7 @@ DEFINES := \
 	-DINSIDE_DETHRACE -DDETHRACE_FIX_BUGS -DDETHRACE_PLATFORM_NDS
 
 ARCH   := -mthumb -mcpu=arm946e-s+nofp
-CFLAGS := -Os -std=gnu11 -w -fpermissive \
+CFLAGS := -Os -std=gnu11 -w -fpermissive $(EXTRA) \
           $(ARCH) $(DEFINES) $(INCLUDES) \
           -ffunction-sections -fdata-sections -specs=$(SPECS)
 
@@ -127,6 +127,7 @@ LDFLAGS := $(ARCH) -L$(LIBNDS)/lib -Wl,-Map,$(MAP) -Wl,--gc-sections \
            -Wl,--wrap=BrZbSceneRenderEnd \
            -Wl,--wrap=BrZbSceneRender \
            -Wl,--wrap=BrZbModelRender \
+           -Wl,--wrap=DoInterfaceScreen \
            -Wl,--start-group -lnds9 -lm -lc -Wl,--end-group -specs=$(SPECS)
 
 .PHONY: all docker size clean
@@ -137,6 +138,10 @@ $(OBJDIR)/lib/BRender-v1.3.2/core/fw/%.o: CFLAGS += -D__BR_V1DB__=0
 
 $(OBJDIR)/f3d/%.o: CFLAGS := $(F3D_INCLUDES) $(CFLAGS)
 $(OBJDIR)/src/harness/platforms/nds.o: CFLAGS := $(F3D_INCLUDES) $(CFLAGS)
+# Hot code as ARM instead of Thumb: drawing, BRender's matrices, the screen copy.
+$(OBJDIR)/port/f3d_brender.o: CFLAGS += -marm -O2
+$(OBJDIR)/lib/BRender-v1.3.2/core/math/%.o: CFLAGS += -marm -O2
+$(OBJDIR)/src/harness/platforms/nds.o: CFLAGS += -marm -O2
 $(OBJDIR)/port/f3d_brender.o: CFLAGS += -I$(F3D)/src/core -I$(F3D)/src/backend -I$(F3D)/src/backend/nds_gx
 
 $(OBJDIR)/f3d/%.o: $(F3D)/%.c
@@ -154,7 +159,15 @@ $(OBJDIR)/%.o: $(ROOT)/%.c
 	@mkdir -p $(@D)
 	@$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
-$(ELF): $(OBJS)
+# The compiler's own float routines (the game's physics is all floats), moved to fast memory.
+FLOAT_OBJ := $(OBJDIR)/float_itcm.o
+$(FLOAT_OBJ): Makefile
+	@mkdir -p $(OBJDIR)/float && cd $(OBJDIR)/float && $(CC:%gcc=%ar) x $$($(CC) $(ARCH) -print-libgcc-file-name) _arm_addsubsf3.o _arm_muldivsf3.o _arm_cmpsf2.o _arm_fixsfsi.o
+	@cd $(OBJDIR)/float && for o in _arm_*.o; do $(CC:%gcc=%objcopy) --rename-section .text=.itcm.text $$o; done
+	@$(CC:%gcc=%ld) -r -o $@ $(OBJDIR)/float/_arm_*.o
+OBJS += $(FLOAT_OBJ)
+
+$(ELF): $(OBJS) $(FLOAT_OBJ)
 	@echo "  LD      $@"
 	@$(CC) -o $@ $(OBJS) $(LDFLAGS)
 
@@ -167,7 +180,7 @@ size: $(ELF)
 	@$(SIZE) $(ELF)
 
 docker:
-	$(DOCKER) run --rm -v "$(abspath $(CURDIR)/..)":/work -v "$(abspath $(CURDIR)/../../Frietje3D)":/frietje3d -w /work/nds_port $(DOCKER_IMAGE) sh -c "make -j8 && make size"
+	$(DOCKER) run --rm -v "$(abspath $(CURDIR)/..)":/work -v "$(abspath $(CURDIR)/../../Frietje3D)":/frietje3d -w /work/nds_port $(DOCKER_IMAGE) sh -c "make -j8 EXTRA='$(EXTRA)' && make size"
 
 clean:
 	rm -rf $(BUILD) $(ROM)

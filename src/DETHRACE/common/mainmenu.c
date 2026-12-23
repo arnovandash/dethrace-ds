@@ -1,4 +1,7 @@
 #include "mainmenu.h"
+#ifdef __NDS__
+#include "nds_menu_buffers.h"
+#endif
 #include "brender.h"
 #include "controls.h"
 #include "flicplay.h"
@@ -439,9 +442,17 @@ tMM_result GetMainMenuOption(tU32 pTime_out, int pContinue_allowed) {
 // FUNCTION: CARM95 0x0044b101
 void QuitVerifyStart(void) {
     gPixel_buffer_size__mainmenu = gBack_screen->height * gBack_screen->row_bytes;
-    gPixels_copy__mainmenu = BrMemAllocate(gPixel_buffer_size__mainmenu, kMem_quit_vfy_pixels);
+#ifdef __NDS__
+    gPixels_copy__mainmenu = NDS_BufferAlloc(NDS_BUFFER_SCREEN, gPixel_buffer_size__mainmenu);
+    if (gPixels_copy__mainmenu == NULL)
+#endif
+        gPixels_copy__mainmenu = BrMemAllocate(gPixel_buffer_size__mainmenu, kMem_quit_vfy_pixels);
     gPalette_copy__mainmenu = BrMemAllocate(0x400u, kMem_quit_vfy_pal);
+#ifdef __NDS__
+    NDS_BufferCopy(gPixels_copy__mainmenu, gBack_screen->pixels, gPixel_buffer_size__mainmenu);
+#else
     memcpy(gPixels_copy__mainmenu, gBack_screen->pixels, gPixel_buffer_size__mainmenu);
+#endif
     memcpy(gPalette_copy__mainmenu, gCurrent_palette_pixels, 0x400u);
     FadePaletteDown();
 }
@@ -467,7 +478,10 @@ int QuitVerifyDone(int pCurrent_choice, int pCurrent_mode, int pGo_ahead, int pE
         PDScreenBufferSwap(0);
         FadePaletteUp();
     }
-    BrMemFree(gPixels_copy__mainmenu);
+#ifdef __NDS__
+    if (!NDS_BufferFree(gPixels_copy__mainmenu))
+#endif
+        BrMemFree(gPixels_copy__mainmenu);
     BrMemFree(gPalette_copy__mainmenu);
     return pCurrent_choice == 0;
 }
@@ -545,9 +559,11 @@ int DoVerifyQuit(int pReplace_background) {
 
     switched_res = 0;
     woz_in_race = 0;
+#ifndef __NDS__ // the DS has its own buffers for this screen
     if (gAusterity_mode) {
         return 1;
     }
+#endif
     if (gProgram_state.racing) {
         FadePaletteDown();
         ClearEntireScreen();

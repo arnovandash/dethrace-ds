@@ -8,6 +8,8 @@
 #ifdef __NDS__
 #include <stdint.h>
 
+extern void NDS_LogFreeMemory(void);
+
 static uint32_t nds_mem_bytes[256];
 static uint32_t nds_mem_count[256];
 static uint32_t nds_mem_total = 0;
@@ -330,6 +332,7 @@ void PrintMemoryDump(int pFlags, char* pTitle) {
         pTitle ? pTitle : "", (unsigned)nds_mem_total, (unsigned)nds_mem_peak);
     nds_mem_log(buf);
     printf("%s (%uK)\n", pTitle ? pTitle : "", (unsigned)(nds_mem_total / 1024u));
+    NDS_LogFreeMemory();
 
     int used[256];
     int n = 0;
@@ -354,7 +357,6 @@ void PrintMemoryDump(int pFlags, char* pTitle) {
         snprintf(buf, sizeof(buf), "DRDS|MEM|  %s (%d): %u (%u)",
             name, c, (unsigned)nds_mem_bytes[c], (unsigned)nds_mem_count[c]);
         nds_mem_log(buf);
-    printf("%s (%uK)\n", pTitle ? pTitle : "", (unsigned)(nds_mem_total / 1024u));
     }
 #endif
 }
